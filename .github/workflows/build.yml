@@ -15,13 +15,17 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Compile standalone Windows application
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force bin | Out-Null
           $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-          & $csc /nologo /target:winexe /platform:anycpu /optimize+ /reference:System.dll /reference:System.Core.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:bin/BMS-Orion-Vibration.exe src/OrionBridge.cs
+          $source = (Resolve-Path 'src\OrionBridge.cs').Path
+          $output = Join-Path $PWD.Path 'bin\BMS-Orion-Vibration.exe'
+          & $csc /nologo /target:winexe /platform:anycpu /optimize+ /reference:System.dll /reference:System.Core.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$output" "$source"
           if ($LASTEXITCODE -ne 0) { throw 'Application compilation failed.' }
+
       - name: Build installer
         shell: pwsh
         run: |
@@ -30,8 +34,10 @@ jobs:
             choco install innosetup -y --no-progress
             if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed.' }
           }
-          & $iscc installer/Setup.iss
+          $script = (Resolve-Path 'installer\Setup.iss').Path
+          & $iscc "$script"
           if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
+
       - uses: actions/upload-artifact@v4
         with:
           name: BMS-Orion-Vibration-Windows
