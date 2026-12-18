@@ -1,0 +1,14 @@
+bin/
+obj/
+dist/
+*.exe
+*.dll
+*.pdb
+*.msi
+*.zip
+Profile.ini
+AB-Telemetry.csv
+Setup-log.txt
+*.log
+*.tmp
+.vs/
