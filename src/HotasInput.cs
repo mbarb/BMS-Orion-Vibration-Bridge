@@ -274,61 +274,70 @@ public sealed class HotasInput : IDisposable {
     }
 }
 
-// Small, local, versioned configuration. Raw device paths and data indices
-// are retained, but a missing or changed device never silently binds another.
+// Keep only the optional physical AB detent and confirmed output identities.
 public sealed class HotasSettings {
     public readonly object Sync=new object();
-    public static readonly string[] Actions={"Mute","Test","Gun","Missile","Bomb","SpeedBrake","ABAxis","MouseX","MouseY","MouseHold"};
-    public readonly Dictionary<string,HotasInput.InputRef> Bindings=new Dictionary<string,HotasInput.InputRef>();
-    public string Throttle="AUTO",Stick="AUTO",ThrottleInput="",StickInput="";
-    public bool InputFallback=false,DetentEnabled=false,DetentIncreasing=true,MouseEnabled=false,MouseInvertY=false;
+    public string Throttle="",Stick="";
+    public bool DetentEnabled=false,DetentIncreasing=true;
     public double Detent=0.8;
+    HotasInput.InputRef axis;
     static string Enc(string s){return Convert.ToBase64String(Encoding.UTF8.GetBytes(s??""));}
     static string Dec(string s){return Encoding.UTF8.GetString(Convert.FromBase64String(s));}
-    public HotasInput.InputRef Get(string key){lock(Sync){HotasInput.InputRef r;return Bindings.TryGetValue(key,out r)?r.Clone():null;}}
-    public void Set(string key,HotasInput.InputRef r){lock(Sync){if(r==null)Bindings.Remove(key);else Bindings[key]=r.Clone();if(key=="ABAxis")DetentEnabled=false;}}
+    public HotasInput.InputRef GetAxis(){lock(Sync)return axis==null?null:axis.Clone();}
+    public void SetAxis(HotasInput.InputRef r){lock(Sync){axis=r==null?null:r.Clone();DetentEnabled=false;}}
+    // Older v0.5 AB calibration can migrate without enabling old motor selections.
     public void Load(string path){
         if(!File.Exists(path))return;
-        lock(Sync){foreach(string line in File.ReadAllLines(path)){
-            try{
-                int i=line.IndexOf('=');if(i<=0)continue;string k=line.Substring(0,i),v=line.Substring(i+1);
-                if(k=="Throttle")Throttle=Dec(v);
-                else if(k=="Stick")Stick=Dec(v);
-                else if(k=="ThrottleInput")ThrottleInput=Dec(v);
-                else if(k=="StickInput")StickInput=Dec(v);
-                else if(k=="MouseEnabled")MouseEnabled=v=="1";
-                else if(k=="MouseInvertY")MouseInvertY=v=="1";
-                else if(k=="InputFallback")InputFallback=v=="1";
-                else if(k=="DetentEnabled")DetentEnabled=v=="1";
-                else if(k=="DetentIncreasing")DetentIncreasing=v=="1";
-                else if(k=="Detent"){double d;if(Double.TryParse(v,NumberStyles.Float,CultureInfo.InvariantCulture,out d)&&d>=0&&d<=1)Detent=d;}
-                else if(Array.IndexOf(Actions,k)>=0){
-                    string[] fields=v.Split('|');ushort index;
-                    if(fields.Length==5&&UInt16.TryParse(fields[3],out index))Bindings[k]=new HotasInput.InputRef{Path=Dec(fields[0]),DeviceName=Dec(fields[1]),ControlName=Dec(fields[2]),Index=index,Axis=fields[4]=="1"};
-                }
-            }catch{}
-        }if(!Bindings.ContainsKey("ABAxis")||!Bindings["ABAxis"].Axis)DetentEnabled=false;}
+        lock(Sync){
+            axis=null;DetentEnabled=false;
+            foreach(string line in File.ReadAllLines(path)){
+                try{
+                    int i=line.IndexOf('=');if(i<=0)continue;string k=line.Substring(0,i),v=line.Substring(i+1);
+                    if(k=="DetentEnabled")DetentEnabled=v=="1";
+                    else if(k=="DetentIncreasing")DetentIncreasing=v=="1";
+                    else if(k=="Detent"){double d;if(Double.TryParse(v,NumberStyles.Float,CultureInfo.InvariantCulture,out d)&&d>=0&&d<=1)Detent=d;}
+                    else if(k=="ABAxis"){
+                        string[] f=v.Split('|');ushort index;
+                        if(f.Length==5&&f[4]=="1"&&UInt16.TryParse(f[3],out index))axis=new HotasInput.InputRef{Path=Dec(f[0]),DeviceName=Dec(f[1]),ControlName=Dec(f[2]),Index=index,Axis=true};
+                    }
+                }catch{}
+            }
+            if(axis==null)DetentEnabled=false;
+        }
+    }
+    static void Write(string path,List<string> lines){
+        string temp=path+".tmp";File.WriteAllLines(temp,lines.ToArray());
+        if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);
     }
     public void Save(string path){
         var lines=new List<string>();
         lock(Sync){
-            lines.Add("# HOTAS bindings v1 (local device paths)");
-            lines.Add("Throttle="+Enc(Throttle));lines.Add("Stick="+Enc(Stick));
-            lines.Add("ThrottleInput="+Enc(ThrottleInput));lines.Add("StickInput="+Enc(StickInput));
-            lines.Add("MouseEnabled="+(MouseEnabled?"1":"0"));lines.Add("MouseInvertY="+(MouseInvertY?"1":"0"));
-            lines.Add("InputFallback="+(InputFallback?"1":"0"));lines.Add("DetentEnabled="+(DetentEnabled?"1":"0"));
-            lines.Add("DetentIncreasing="+(DetentIncreasing?"1":"0"));lines.Add("Detent="+Detent.ToString("R",CultureInfo.InvariantCulture));
-            foreach(var pair in Bindings){var r=pair.Value;lines.Add(pair.Key+"="+Enc(r.Path)+"|"+Enc(r.DeviceName)+"|"+Enc(r.ControlName)+"|"+r.Index+"|"+(r.Axis?"1":"0"));}
+            lines.Add("# Optional AB detent calibration - local only");
+            lines.Add("DetentEnabled="+(DetentEnabled?"1":"0"));lines.Add("DetentIncreasing="+(DetentIncreasing?"1":"0"));
+            lines.Add("Detent="+Detent.ToString("R",CultureInfo.InvariantCulture));
+            if(axis!=null)lines.Add("ABAxis="+Enc(axis.Path)+"|"+Enc(axis.DeviceName)+"|"+Enc(axis.ControlName)+"|"+axis.Index+"|1");
         }
-        string temp=path+".tmp";File.WriteAllLines(temp,lines.ToArray());
-        if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);
+        Write(path,lines);
+    }
+    public void LoadDevices(string path){
+        if(!File.Exists(path))return;
+        lock(Sync){
+            Throttle=Stick="";
+            foreach(string line in File.ReadAllLines(path)){
+                try{int i=line.IndexOf('=');if(i<=0)continue;string k=line.Substring(0,i),v=Dec(line.Substring(i+1));
+                    if(k=="Throttle")Throttle=v;else if(k=="Joystick")Stick=v;
+                }catch{}
+            }
+        }
+    }
+    public void SaveDevices(string path,string t,string j){
+        Write(path,new List<string>{"# Confirmed motor identities for this PC only","Throttle="+Enc(t),"Joystick="+Enc(j)});
+        lock(Sync){Throttle=t;Stick=j;}
     }
     public bool AxisGate(HotasInput input,bool previous,out bool configured){
         HotasInput.InputRef r;double threshold;bool increasing;
-        lock(Sync){configured=DetentEnabled&&Bindings.TryGetValue("ABAxis",out r);if(!configured)return false;r=Bindings["ABAxis"].Clone();threshold=Detent;increasing=DetentIncreasing;}
+        lock(Sync){configured=DetentEnabled&&axis!=null;if(!configured)return false;r=axis.Clone();threshold=Detent;increasing=DetentIncreasing;}
         var value=input.Read(r);if(!value.Valid)return false;
-        // A dead zone just past the physical stop keeps max dry power off.
-        // On return to the detent the vibration is immediately disabled.
         double signed=increasing?value.Value-threshold:threshold-value.Value;
         return signed > (previous ? .003 : .008);
     }

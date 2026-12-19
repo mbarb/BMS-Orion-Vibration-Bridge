@@ -2,231 +2,227 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
-using System.IO;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
+// The only required setup is choosing and physically confirming each motor.
+// No input or simulator button mappings are part of normal operation.
 public sealed class HotasPanel : UserControl {
     readonly HotasInput input;
     readonly HotasSettings settings;
     readonly OrionBmsBridge.State state;
     readonly Func<bool> busy;
-    readonly Action save;
+    readonly string devicePath,axisPath;
+    readonly Action start;
     readonly bool monitor;
-    readonly Color bg=Color.FromArgb(22,27,34), panel=Color.FromArgb(32,39,48), fg=Color.FromArgb(232,239,247),
-        secondary=Color.FromArgb(161,179,197), accent=Color.FromArgb(77,203,166);
-    readonly Dictionary<string,Label> bindingLabels=new Dictionary<string,Label>();
-    readonly Dictionary<string,Label> liveLabels=new Dictionary<string,Label>();
-    readonly ListView devices=new ListView();
-    readonly ComboBox throttleInput=new ComboBox(),stickInput=new ComboBox(),throttleMotor=new ComboBox(),stickMotor=new ComboBox();
+    readonly Color bg=Color.FromArgb(22,27,34),panel=Color.FromArgb(32,39,48),fg=Color.FromArgb(232,239,247),
+        secondary=Color.FromArgb(161,179,197),accent=Color.FromArgb(77,203,166);
+    readonly ComboBox[] choices={new ComboBox(),new ComboBox()};
+    readonly Button[] tests=new Button[2];
+    readonly Label[] verdicts=new Label[2];
+    readonly string[] confirmed={"",""};
+    readonly ListView detected=new ListView();
+    Button scan,stop,save,learn,captureDetent,clearDetent,saveDetent;
     Label notice,detentLabel;
-    CheckBox fallback,detentIncreasing,mouseEnabled,mouseInvert;
-    Button captureDetent,clearDetent,scan,testT,testJ;
+    CheckBox direction;
     HotasInput.Capture capture;
-    string captureKey;
-    DateTime captureDeadline;
-    bool updating;
+    DateTime deadline;
+    OrionBmsBridge.Device[] motors=new OrionBmsBridge.Device[0];
+    bool updating,testing,reloadPending,initialized;
+    public bool TestBusy {get{return testing;}}
     sealed class Choice {
+        public OrionBmsBridge.Device Device;
         public string Key,Text;
-        public Choice(string k,string t){Key=k;Text=t;}
+        public Choice(OrionBmsBridge.Device d,string k,string t){Device=d;Key=k;Text=t;}
         public override string ToString(){return Text;}
     }
-    public HotasPanel(HotasInput h,HotasSettings p,OrionBmsBridge.State s,Func<bool> isBusy,Action saveSettings,bool monitorMode){
-        input=h;settings=p;state=s;busy=isBusy;save=saveSettings;monitor=monitorMode;
-        Dock=DockStyle.Fill;BackColor=bg;ForeColor=fg;Font=new Font("Segoe UI",9.5f);
-        Build();ReloadDevices();RefreshLabels();
+    public HotasPanel(HotasInput inputReader,HotasSettings local,OrionBmsBridge.State status,Func<bool> workerBusy,string config,string abConfig,Action startWorker,bool monitorOnly){
+        input=inputReader;settings=local;state=status;busy=workerBusy;devicePath=config;axisPath=abConfig;start=startWorker;monitor=monitorOnly;
+        Dock=DockStyle.Fill;BackColor=bg;ForeColor=fg;Font=new Font("Segoe UI",10f);
+        lock(settings.Sync){confirmed[0]=settings.Throttle;confirmed[1]=settings.Stick;}
+        Build();
     }
     Label L(string text,Color color,bool bold=false,int size=10){
         return new Label{Text=text,ForeColor=color,Font=new Font("Segoe UI",size,bold?FontStyle.Bold:FontStyle.Regular),Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true,Margin=new Padding(5,1,5,1)};
     }
-    Button B(string text,int width=100){
-        var b=new Button{Text=text,Width=width,Height=30,Margin=new Padding(4,3,4,3),FlatStyle=FlatStyle.Flat,ForeColor=fg,BackColor=panel,Cursor=Cursors.Hand};
+    Button B(string text,int width=130,bool primary=false){
+        var b=new Button{Text=text,Width=width,Height=34,Margin=new Padding(4,3,4,3),FlatStyle=FlatStyle.Flat,ForeColor=fg,BackColor=primary?Color.FromArgb(38,109,88):panel,Cursor=Cursors.Hand};
         b.FlatAppearance.BorderColor=Color.FromArgb(63,80,96);return b;
     }
-    TableLayoutPanel Table(int columns,int rows){
-        var t=new TableLayoutPanel{ColumnCount=columns,RowCount=rows,Dock=DockStyle.Top,AutoSize=true,Margin=new Padding(0,0,0,8),Padding=new Padding(6),BackColor=panel};
-        return t;
-    }
-    void AddRow(TableLayoutPanel t,int height){t.RowStyles.Add(new RowStyle(SizeType.Absolute,height));}
     void Build(){
         var scroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=bg};Controls.Add(scroll);
-        var body=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=1,RowCount=10,Padding=new Padding(18,12,18,14),BackColor=bg,MinimumSize=new Size(780,0)};
+        var body=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=1,RowCount=8,Padding=new Padding(20,14,20,16),BackColor=bg,MinimumSize=new Size(750,0)};
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        for(int i=0;i<10;i++)body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        foreach(int h in new int[]{48,48,48,164,72,42,152,120})body.RowStyles.Add(new RowStyle(SizeType.Absolute,h));
         scroll.Controls.Add(body);
-        var heading=L("HOTAS DEVICE MANAGER",fg,true,17);heading.Height=35;body.Controls.Add(heading,0,0);
-        var buttons=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,WrapContents=false,Margin=new Padding(0,0,0,4)};
-        scan=B("Scan devices",120);scan.Click+=delegate{CancelCapture();input.Scan();ReloadDevices();};
-        var identify=B("Identify device",125);identify.Click+=delegate{Begin("Identify",false);};
-        var cancel=B("Cancel binding",115);cancel.Click+=delegate{CancelCapture();};
-        var saveBtn=B("Save bindings",125);saveBtn.BackColor=Color.FromArgb(38,109,88);saveBtn.Click+=delegate{save();};
-        buttons.Controls.AddRange(new Control[]{scan,identify,cancel,saveBtn});body.Controls.Add(buttons,0,1);
-        devices.View=View.Details;devices.FullRowSelect=true;devices.MultiSelect=false;devices.Dock=DockStyle.Top;devices.Height=120;
-        devices.BackColor=panel;devices.ForeColor=fg;devices.BorderStyle=BorderStyle.FixedSingle;
-        devices.Columns.Add("Detected controller",435);devices.Columns.Add("Buttons",80);devices.Columns.Add("Axes",70);devices.Columns.Add("Input role",110);
-        body.Controls.Add(devices,0,2);
-        var roles=Table(4,3);
-        roles.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,150));roles.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
-        roles.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,150));roles.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
-        AddRow(roles,36);AddRow(roles,36);AddRow(roles,36);
-        SetupChoice(throttleInput);SetupChoice(stickInput);SetupChoice(throttleMotor);SetupChoice(stickMotor);
-        roles.Controls.Add(L("Throttle input",secondary,true),0,0);roles.Controls.Add(throttleInput,1,0);roles.Controls.Add(L("Joystick input",secondary,true),2,0);roles.Controls.Add(stickInput,3,0);
-        roles.Controls.Add(L("Throttle motor",secondary,true),0,1);roles.Controls.Add(throttleMotor,1,1);roles.Controls.Add(L("Joystick motor",secondary,true),2,1);roles.Controls.Add(stickMotor,3,1);
-        throttleInput.SelectedIndexChanged+=delegate{if(!updating){lock(settings.Sync)settings.ThrottleInput=Selected(throttleInput);UpdateRoles();}};
-        stickInput.SelectedIndexChanged+=delegate{if(!updating){lock(settings.Sync)settings.StickInput=Selected(stickInput);UpdateRoles();}};
-        throttleMotor.SelectedIndexChanged+=delegate{if(!updating&&!busy())lock(settings.Sync)settings.Throttle=Selected(throttleMotor);};
-        stickMotor.SelectedIndexChanged+=delegate{if(!updating&&!busy())lock(settings.Sync)settings.Stick=Selected(stickMotor);};
-        testT=B("Test throttle motor",145);testJ=B("Test joystick motor",145);testT.Dock=testJ.Dock=DockStyle.Fill;
-        testT.Click+=delegate{TestMotor(0);};testJ.Click+=delegate{TestMotor(1);};
-        var motorHint=L("Only verified motor protocols are enabled. Stop the bridge to change outputs.",secondary);
-        roles.Controls.Add(testT,0,2);roles.SetColumnSpan(testT,1);roles.Controls.Add(testJ,1,2);
-        roles.Controls.Add(motorHint,2,2);roles.SetColumnSpan(motorHint,2);
-        body.Controls.Add(roles,0,3);
-        notice=L("Select a binding and press the desired control. Background input is captured locally.",accent,true,9);notice.Height=28;
-        body.Controls.Add(notice,0,4);
-        var bindings=Table(5,HotasSettings.Actions.Length+1);
-        bindings.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,156));bindings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        bindings.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,92));bindings.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,86));bindings.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,76));AddRow(bindings,30);
-        bindings.Controls.Add(L("ACTION",secondary,true),0,0);bindings.Controls.Add(L("ASSIGNED CONTROL",secondary,true),1,0);bindings.Controls.Add(L("LIVE",secondary,true),2,0);
-        string[] labels={"Mute / unmute","Test vibration","Gun trigger","Weapon release","Bomb release","Speed brake","Afterburner axis","Mouse X axis","Mouse Y axis","Mouse enable (hold)"};
-        for(int i=0;i<HotasSettings.Actions.Length;i++){
-            string key=HotasSettings.Actions[i];int row=i+1;bool axis=key=="ABAxis"||key=="MouseX"||key=="MouseY";AddRow(bindings,34);
-            bindings.Controls.Add(L(labels[i],fg),0,row);
-            var label=L("Not assigned",secondary);bindingLabels.Add(key,label);bindings.Controls.Add(label,1,row);
-            var live=L("-",accent,true,9);liveLabels.Add(key,live);bindings.Controls.Add(live,2,row);
-            var bind=B(axis?"Learn axis":"Bind",78);bind.Dock=DockStyle.Fill;bind.Click+=delegate{Begin(key,axis);};
-            var clear=B("Clear",66);clear.Dock=DockStyle.Fill;clear.Click+=delegate{CancelCapture();settings.Set(key,null);RefreshLabels();notice.Text="Binding cleared. Save bindings to keep changes.";};
-            bindings.Controls.Add(bind,3,row);bindings.Controls.Add(clear,4,row);
+        body.Controls.Add(L("VIBRATION DEVICES",fg,true,19),0,0);
+        body.Controls.Add(L("Choose your throttle and joystick, test each motor, then Save & Start. No button bindings required.",secondary),0,1);
+        var actions=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,Margin=new Padding(0)};
+        scan=B("Scan devices");stop=B("Stop bridge");save=B("Save & Start",160,true);
+        scan.Click+=delegate{if(!testing){CancelCapture();input.Scan();ReloadDevices();}};
+        stop.Click+=delegate{state.Stop=true;};
+        save.Click+=delegate{SaveAndStart();};
+        actions.Controls.AddRange(new Control[]{scan,stop,save});body.Controls.Add(actions,0,2);
+        var roles=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=3,RowCount=4,BackColor=panel,Padding=new Padding(10,4,10,4),Margin=new Padding(0,0,0,8)};
+        roles.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,100));roles.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));roles.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,142));
+        for(int i=0;i<4;i++)roles.RowStyles.Add(new RowStyle(SizeType.Absolute,i%2==0?40:32));
+        string[] labels={"Throttle","Joystick"};
+        for(int i=0;i<2;i++){
+            int role=i;int row=i*2;
+            roles.Controls.Add(L(labels[i],fg,true),0,row);
+            var cb=choices[i];cb.DropDownStyle=ComboBoxStyle.DropDownList;cb.Dock=DockStyle.Fill;cb.Margin=new Padding(4,8,4,3);
+            cb.SelectedIndexChanged+=delegate{if(!updating){CancelCapture();RefreshVerdicts();}};
+            roles.Controls.Add(cb,1,row);
+            tests[i]=B("Test vibration",134);tests[i].Dock=DockStyle.Fill;tests[i].Click+=delegate{Test(role);};roles.Controls.Add(tests[i],2,row);
+            verdicts[i]=L("Not tested",secondary);roles.Controls.Add(verdicts[i],1,row+1);roles.SetColumnSpan(verdicts[i],2);
         }
-        body.Controls.Add(bindings,0,5);
-        var ab=Table(4,2);ab.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,150));ab.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,124));ab.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,150));ab.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        AddRow(ab,36);AddRow(ab,30);
-        captureDetent=B("Capture detent",145);captureDetent.Click+=delegate{CaptureDetent();};
-        clearDetent=B("Use telemetry",117);clearDetent.Click+=delegate{lock(settings.Sync)settings.DetentEnabled=false;RefreshLabels();notice.Text="AB telemetry detection selected.";};
-        detentIncreasing=new CheckBox{Text="Forward = higher",AutoSize=true,ForeColor=fg,Dock=DockStyle.Fill};detentIncreasing.CheckedChanged+=delegate{if(!updating)lock(settings.Sync)settings.DetentIncreasing=detentIncreasing.Checked;};
-        detentLabel=L("Telemetry AB detection",accent,true,9);
-        ab.Controls.Add(captureDetent,0,0);ab.Controls.Add(clearDetent,1,0);ab.Controls.Add(detentIncreasing,2,0);ab.Controls.Add(detentLabel,3,0);
-        var instructions=L("Learn AB axis; move throttle exactly to max dry / detent, then Capture detent. Set direction correctly.",secondary, false,9);ab.Controls.Add(instructions,0,1);ab.SetColumnSpan(instructions,4);
+        body.Controls.Add(roles,0,3);
+        notice=L("Close SimApp Pro before testing. If a motor keeps running, unplug that USB device.",accent,true,10);
+        body.Controls.Add(notice,0,4);
+        body.Controls.Add(L("OPTIONAL  /  AFTERBURNER DETENT",secondary,true),0,5);
+        var ab=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(10,2,10,2),BackColor=panel,Margin=new Padding(0,0,0,8)};
+        ab.RowStyles.Add(new RowStyle(SizeType.Absolute,32));ab.RowStyles.Add(new RowStyle(SizeType.Absolute,68));ab.RowStyles.Add(new RowStyle(SizeType.Absolute,36));
+        detentLabel=L("Telemetry detection (default)",accent,true,10);ab.Controls.Add(detentLabel,0,0);
+        var abControls=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=true,Margin=new Padding(0)};
+        learn=B("Learn axis",110);captureDetent=B("Capture detent",125);clearDetent=B("Use telemetry",117);saveDetent=B("Save AB",80);
+        direction=new CheckBox{Text="Forward = higher",AutoSize=true,ForeColor=fg,Margin=new Padding(6,10,4,0)};
+        learn.Click+=delegate{Learn();};captureDetent.Click+=delegate{CaptureDetent();};
+        clearDetent.Click+=delegate{CancelCapture();lock(settings.Sync)settings.DetentEnabled=false;SaveAb();notice.Text="Afterburner uses BMS telemetry.";};
+        saveDetent.Click+=delegate{SaveAb();};
+        direction.CheckedChanged+=delegate{if(!updating)lock(settings.Sync)settings.DetentIncreasing=direction.Checked;};
+        lock(settings.Sync)direction.Checked=settings.DetentIncreasing;
+        abControls.Controls.AddRange(new Control[]{learn,captureDetent,clearDetent,direction,saveDetent});ab.Controls.Add(abControls,0,1);
+        ab.Controls.Add(L("Only needed if AB starts too early. Learn the main throttle axis, move to max dry and capture the physical detent.",secondary,false,9),0,2);
         body.Controls.Add(ab,0,6);
-        fallback=new CheckBox{Text="Optional input feedback if IntelliVibe is missing (not confirmation of a fired weapon)",AutoSize=true,ForeColor=fg,Margin=new Padding(6),Dock=DockStyle.Top};
-        fallback.CheckedChanged+=delegate{if(!updating)lock(settings.Sync)settings.InputFallback=fallback.Checked;};body.Controls.Add(fallback,0,7);
-        var mouse=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,BackColor=panel,Margin=new Padding(0,2,0,0)};
-        mouseEnabled=new CheckBox{Text="Enable optional mouse movement (only while assigned hold button is down)",ForeColor=fg,AutoSize=true,Margin=new Padding(7)};
-        mouseInvert=new CheckBox{Text="Invert mouse Y",ForeColor=fg,AutoSize=true,Margin=new Padding(7)};
-        mouseEnabled.CheckedChanged+=delegate{if(!updating)lock(settings.Sync)settings.MouseEnabled=mouseEnabled.Checked;};
-        mouseInvert.CheckedChanged+=delegate{if(!updating)lock(settings.Sync)settings.MouseInvertY=mouseInvert.Checked;};mouse.Controls.Add(mouseEnabled);mouse.Controls.Add(mouseInvert);body.Controls.Add(mouse,0,8);
-        var safe=L("Input recognition does not guarantee haptic output. Unknown controllers remain input-only; no firmware or BMS bindings are changed.",secondary,false,9);safe.Height=34;body.Controls.Add(safe,0,9);
+        detected.View=View.Details;detected.FullRowSelect=true;detected.Dock=DockStyle.Fill;detected.BackColor=panel;detected.ForeColor=fg;
+        detected.Columns.Add("Detected WINWING / WINCTRL device",475);detected.Columns.Add("Motor profile / status",300);detected.ShowItemToolTips=true;
+        body.Controls.Add(detected,0,7);
     }
-    void SetupChoice(ComboBox c){
-        c.DropDownStyle=ComboBoxStyle.DropDownList;c.Dock=DockStyle.Fill;c.BackColor=panel;c.ForeColor=fg;c.Margin=new Padding(3,5,3,3);
-    }
-    static string Selected(ComboBox c){var x=c.SelectedItem as Choice;return x==null?"":x.Key;}
-    static void SetChoices(ComboBox box,List<Choice> choices,string selected){
-        box.BeginUpdate();try{box.Items.Clear();int index=-1;
-            foreach(var x in choices){int i=box.Items.Add(x);if(String.Equals(x.Key,selected,StringComparison.OrdinalIgnoreCase))index=i;}
-            if(index<0&&!String.IsNullOrEmpty(selected)){index=box.Items.Add(new Choice(selected,"Saved device - disconnected"));}
-            box.SelectedIndex=index>=0?index:(box.Items.Count>0?0:-1);
-        }finally{box.EndUpdate();}
+    Choice Selected(int role){return choices[role].SelectedItem as Choice;}
+    string SelectedKey(int role){var c=Selected(role);return c==null?"":c.Key;}
+    OrionBmsBridge.Device SelectedDevice(int role){var c=Selected(role);return c==null?null:c.Device;}
+    static string Suffix(string path){string[] p=path.Split('#');string id=p.Length>2?p[2]:path;return id.Length<=12?id:id.Substring(id.Length-12);}
+    public bool HasSavedMotor(){
+        string t,j;lock(settings.Sync){t=settings.Throttle;j=settings.Stick;}
+        return OrionBmsBridge.ChooseMotor(motors,0,t)!=null||OrionBmsBridge.ChooseMotor(motors,1,j)!=null;
     }
     public void ReloadDevices(){
+        if(testing){reloadPending=true;return;}
+        string[] selection={initialized?SelectedKey(0):confirmed[0],initialized?SelectedKey(1):confirmed[1]};
+        try{motors=OrionBmsBridge.Enumerate();}catch(Exception ex){motors=new OrionBmsBridge.Device[0];notice.Text="Device scan failed: "+ex.Message;}
         updating=true;
         try{
-            var inputChoices=new List<Choice>();inputChoices.Add(new Choice("","Not assigned"));
-            devices.BeginUpdate();devices.Items.Clear();
-            foreach(var d in input.Devices()){
-                var item=new ListViewItem(d.Name);item.SubItems.Add(d.Buttons.ToString());item.SubItems.Add(d.Axes.ToString());item.SubItems.Add("");item.Tag=d.Path;item.ToolTipText=d.Path;devices.Items.Add(item);
-                inputChoices.Add(new Choice(d.Path,d.ToString()+" ["+ShortPath(d.Path)+"]"));
+            detected.BeginUpdate();detected.Items.Clear();
+            foreach(var d in motors){
+                var row=new ListViewItem(d.Description);row.SubItems.Add(d.Role==0?"Orion F-15 throttle candidate":d.Role==1?"Orion F-16 stick candidate":"Unsupported / input-only");
+                row.ToolTipText=String.Format("PID {0:X4}; output {1} bytes; usage {2:X4}:{3:X4}",d.Pid,d.ReportLength,d.UsagePage,d.Usage);
+                detected.Items.Add(row);
             }
-            devices.EndUpdate();devices.ShowItemToolTips=true;
-            var t=new List<Choice>{new Choice("AUTO","Auto (verified only)"),new Choice("NONE","Disabled")};
-            var j=new List<Choice>{new Choice("AUTO","Auto (verified only)"),new Choice("NONE","Disabled")};
-            try{foreach(var d in OrionBmsBridge.Enumerate()){
-                if(!d.Supported)continue;
-                if(d.Pid==0xBD64)t.Add(new Choice(d.Path,d.Description+" ["+ShortPath(d.Path)+"]"));
-                if(d.Pid==0xBEA8)j.Add(new Choice(d.Path,d.Description+" ["+ShortPath(d.Path)+"]"));
-            }}catch(Exception ex){notice.Text="Motor scan: "+ex.Message;}
-            lock(settings.Sync){
-                SetChoices(throttleInput,inputChoices,settings.ThrottleInput);SetChoices(stickInput,inputChoices,settings.StickInput);
-                SetChoices(throttleMotor,t,settings.Throttle);SetChoices(stickMotor,j,settings.Stick);
-                fallback.Checked=settings.InputFallback;detentIncreasing.Checked=settings.DetentIncreasing;mouseEnabled.Checked=settings.MouseEnabled;mouseInvert.Checked=settings.MouseInvertY;
+            detected.EndUpdate();
+            for(int i=0;i<2;i++){
+                var cb=choices[i];cb.BeginUpdate();cb.Items.Clear();cb.Items.Add(new Choice(null,"","None / disabled"));
+                int match=-1,one=-1,count=0;
+                foreach(var d in motors)if(d.Role==i){
+                    int index=cb.Items.Add(new Choice(d,d.Identity,d.Description+" ["+Suffix(d.Path)+"]"));one=index;count++;
+                    if(String.Equals(d.Identity,selection[i],StringComparison.Ordinal))match=index;
+                }
+                if(match<0&&!String.IsNullOrEmpty(selection[i]))match=cb.Items.Add(new Choice(null,selection[i],"Saved/selected device disconnected - select again"));
+                if(match<0)match=!initialized&&!System.IO.File.Exists(devicePath)&&count==1?one:0;
+                cb.SelectedIndex=match;cb.EndUpdate();
             }
-            UpdateRoles();RefreshLabels();
-            if(!String.IsNullOrEmpty(input.Error))notice.Text=input.Error;
-            else notice.Text=devices.Items.Count+" controller collection(s) detected. Unknown hardware is input-only.";
+            initialized=true;
+            notice.Text=motors.Length==0?"No WINWING / WINCTRL device detected. Connect devices and scan.":"Select the motor(s), test vibration and confirm each result.";
         }finally{updating=false;}
+        RefreshVerdicts();
     }
-    static string ShortPath(string path){string[] parts=path.Split('#');string id=parts.Length>2?parts[2]:path;return id.Length<=24?id:id.Substring(id.Length-24);}
-    void UpdateRoles(){
-        string t,j;lock(settings.Sync){t=settings.ThrottleInput;j=settings.StickInput;}
-        foreach(ListViewItem item in devices.Items){
-            string path=item.Tag as string;bool a=String.Equals(t,path,StringComparison.OrdinalIgnoreCase),b=String.Equals(j,path,StringComparison.OrdinalIgnoreCase);
-            item.SubItems[3].Text=a&&b?"Both":a?"Throttle":b?"Joystick":"";
+    bool Confirmed(int role){
+        var device=SelectedDevice(role);return device!=null&&String.Equals(confirmed[role],device.Identity,StringComparison.Ordinal);
+    }
+    void RefreshVerdicts(){
+        bool running=busy();
+        for(int i=0;i<2;i++){
+            bool selected=SelectedDevice(i)!=null,ok=Confirmed(i);
+            choices[i].Enabled=!testing&&!running&&!monitor;
+            tests[i].Enabled=selected&&!testing&&!running&&!monitor;
+            verdicts[i].Text=ok?"Test confirmed - ready":selected?"Not tested - press Test vibration":String.IsNullOrEmpty(SelectedKey(i))?"Disabled":"Disconnected - select again";
+            verdicts[i].ForeColor=ok?accent:secondary;
         }
+        scan.Enabled=!testing&&!running;stop.Enabled=running&&!state.Stop;
+        save.Enabled=!testing&&!running&&!monitor&&(Confirmed(0)||Confirmed(1))&&
+            (String.IsNullOrEmpty(SelectedKey(0))||Confirmed(0))&&(String.IsNullOrEmpty(SelectedKey(1))||Confirmed(1));
+        string s=state.Status;
+        if(!testing&&s.StartsWith("Error"))notice.Text=s;
+        learn.Enabled=!testing;captureDetent.Enabled=!testing&&input.Read(settings.GetAxis()).Valid;clearDetent.Enabled=saveDetent.Enabled=!testing;
     }
-    void Begin(string key,bool axis){
-        CancelCapture();captureKey=key;captureDeadline=DateTime.UtcNow.AddSeconds(15);
-        string pathFilter="";
-        lock(settings.Sync){if(key=="ABAxis")pathFilter=settings.ThrottleInput;else if(key=="MouseX"||key=="MouseY")pathFilter=settings.StickInput;}
-        capture=input.BeginCapture(axis,pathFilter);
-        Interlocked.Exchange(ref state.InputSuppressUntil,captureDeadline.Ticks);
-        notice.Text=axis?(String.IsNullOrEmpty(pathFilter)?"Move the intended axis substantially within 15 seconds.":"Move the axis on the selected input device within 15 seconds."):"Press the intended controller button within 15 seconds.";
+    void Test(int role){
+        if(testing||busy()||monitor)return;
+        var d=SelectedDevice(role);if(d==null)return;
+        CancelCapture();
+        // An unsuccessful repeat test must not leave the old saved approval active.
+        try{
+            string t,j;lock(settings.Sync){t=settings.Throttle;j=settings.Stick;}
+            if((role==0?t:j)==d.Identity){settings.SaveDevices(devicePath,role==0?"":t,role==1?"":j);}
+        }catch(Exception ex){notice.Text="Could not revoke the previous motor approval: "+ex.Message;return;}
+        confirmed[role]="";testing=true;RefreshVerdicts();
+        notice.Text="Sending one brief, low-intensity vibration pulse...";
+        var testThread=new Thread(delegate(){
+            string error=null;
+            try{OrionBmsBridge.Pulse(d);}catch(Exception ex){error=ex.GetBaseException().Message;}
+            try{
+                BeginInvoke((Action)delegate{
+                    try{
+                        if(error!=null){notice.Text="Test failed: "+error+". If vibration continues, disconnect USB.";return;}
+                        var answer=MessageBox.Show(this,"Did you physically feel the vibration on the selected "+(role==0?"throttle":"joystick")+", and did it stop?\n\nChoose No if you did not feel it or if a motor is still running.","Confirm vibration test",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2);
+                        if(answer==DialogResult.Yes){confirmed[role]=d.Identity;notice.Text="Motor confirmed. Test the other device or Save & Start.";}
+                        else{notice.Text="Motor NOT enabled. If it is still running, unplug its USB cable. Check compatibility.";}
+                    }finally{testing=false;if(reloadPending){reloadPending=false;ReloadDevices();}RefreshVerdicts();}
+                });
+            }catch{}
+        });testThread.IsBackground=true;testThread.Start();
+    }
+    void SaveAndStart(){
+        if(!save.Enabled)return;
+        try{
+            string t=SelectedKey(0),j=SelectedKey(1);
+            // Disabled is explicit; never silently accept an untested device.
+            if((t!=""&&!Confirmed(0))||(j!=""&&!Confirmed(1)))return;
+            var oldAxis=settings.GetAxis();
+            var chosenThrottle=SelectedDevice(0);
+            if(oldAxis!=null&&chosenThrottle!=null&&!String.Equals(chosenThrottle.Path,oldAxis.Path,StringComparison.OrdinalIgnoreCase)){
+                // Do not use a detent captured from a different motor/controller.
+                settings.SetAxis(null);
+            }
+            settings.SaveDevices(devicePath,t,j);SaveAb();
+            notice.Text="Motor selection saved. Starting the bridge.";
+            start();
+        }catch(Exception ex){notice.Text="Save failed: "+ex.Message;}
+    }
+    void Learn(){
+        CancelCapture();
+        var d=SelectedDevice(0);
+        // Prefer the selected throttle collection. If there is no motor,
+        // allow a separate throttle axis (e.g. another brand) for AB.
+        capture=input.BeginCapture(true,d==null?null:d.Path);
+        deadline=DateTime.UtcNow.AddSeconds(15);Interlocked.Exchange(ref state.InputSuppressUntil,deadline.Ticks);
+        notice.Text="Move the main throttle axis substantially within 15 seconds.";
     }
     public void CancelCapture(){
-        if(capture!=null){capture=null;captureKey=null;Interlocked.Exchange(ref state.InputSuppressUntil,DateTime.UtcNow.AddSeconds(1).Ticks);notice.Text="Binding cancelled.";}
-    }
-    void RefreshLabels(){
-        foreach(string key in HotasSettings.Actions){
-            var r=settings.Get(key);bindingLabels[key].Text=r==null?"Not assigned":r.Text;
-            var value=input.Read(r);
-            liveLabels[key].Text=r==null?"-":!value.Connected?"Offline":!value.Valid?"Waiting":r.Axis?(value.Value*100).ToString("0.0",CultureInfo.InvariantCulture)+"%":value.Pressed?"Pressed":"Released";
-        }
-        bool enabled,increasing;double valueAtDetent;lock(settings.Sync){enabled=settings.DetentEnabled;increasing=settings.DetentIncreasing;valueAtDetent=settings.Detent;}
-        detentLabel.Text=enabled?String.Format(CultureInfo.InvariantCulture,"Detent {0:0.0}% | AB toward {1}",valueAtDetent*100,increasing?"higher":"lower"):"Telemetry AB detection";
-        captureDetent.Enabled=settings.Get("ABAxis")!=null;
+        if(capture!=null){capture=null;Interlocked.Exchange(ref state.InputSuppressUntil,DateTime.UtcNow.AddSeconds(1).Ticks);}
     }
     void CaptureDetent(){
-        var reading=input.Read(settings.Get("ABAxis"));
-        if(!reading.Valid){notice.Text="Move the learned throttle axis first; no valid input yet.";return;}
-        lock(settings.Sync){settings.Detent=reading.Value;settings.DetentEnabled=true;settings.DetentIncreasing=detentIncreasing.Checked;}
-        RefreshLabels();notice.Text="Detent calibrated. Check direction and save bindings.";
+        var r=input.Read(settings.GetAxis());if(!r.Valid)return;
+        lock(settings.Sync){settings.Detent=r.Value;settings.DetentEnabled=true;settings.DetentIncreasing=direction.Checked;}
+        SaveAb();notice.Text="Physical AB detent saved. Check direction and test in BMS.";
     }
-    void TestMotor(int target){
-        if(!busy()||monitor||state.Stop||state.Muted){notice.Text="Start and unmute the vibration bridge to test motors.";return;}
-        state.TestTarget=target;Interlocked.Exchange(ref state.TestUntil,DateTime.UtcNow.AddMilliseconds(600).Ticks);notice.Text="Testing selected motor briefly.";
-    }
+    void SaveAb(){try{settings.Save(axisPath);}catch(Exception ex){notice.Text="AB settings save failed: "+ex.Message;}}
     public void Tick(){
-        throttleMotor.Enabled=stickMotor.Enabled=!busy()&&!monitor;
-        testT.Enabled=testJ.Enabled=busy()&&!monitor&&!state.Stop&&!state.Muted;
         if(capture!=null){
-            if(DateTime.UtcNow>=captureDeadline){CancelCapture();notice.Text="No movement detected. Try binding again.";}
-            else {
-                var found=input.PollCapture(capture);
-                if(found!=null){
-                    string key=captureKey;capture=null;captureKey=null;
-                    Interlocked.Exchange(ref state.InputSuppressUntil,DateTime.UtcNow.AddSeconds(1).Ticks);
-                    if(key=="Identify"){
-                        foreach(ListViewItem item in devices.Items)if(String.Equals(item.Tag as string,found.Path,StringComparison.OrdinalIgnoreCase)){item.Selected=true;item.EnsureVisible();break;}
-                        notice.Text="Identified: "+found.Text;
-                    }else{
-                        settings.Set(key,found);
-                        notice.Text="Bound "+key+" to "+found.Text+". Save bindings to retain.";
-                    }
-                }
-            }
+            if(DateTime.UtcNow>=deadline){CancelCapture();notice.Text="No axis movement detected. Try again.";}
+            else{var axis=input.PollCapture(capture);if(axis!=null){CancelCapture();settings.SetAxis(axis);notice.Text="Axis learned. Move to the max dry detent and press Capture detent.";}}
         }
-        RefreshLabels();
-    }
-    [DllImport("user32.dll")] static extern void mouse_event(uint flags,int dx,int dy,uint data,UIntPtr extra);
-    static int MouseDelta(double v){double x=v*2-1;double a=Math.Abs(x);if(a<.16)return 0;return (int)Math.Round(Math.Sign(x)*Math.Pow((a-.16)/.84,1.7)*15);}
-    public void TickMouse(){
-        if(DateTime.UtcNow.Ticks<Interlocked.Read(ref state.InputSuppressUntil)||monitor)return;
-        bool enable,invert;lock(settings.Sync){enable=settings.MouseEnabled;invert=settings.MouseInvertY;}
-        if(!enable)return;
-        var hold=input.Read(settings.Get("MouseHold"));if(!hold.Valid||!hold.Pressed||hold.PressTicks<=0)return;
-        var x=input.Read(settings.Get("MouseX"));var y=input.Read(settings.Get("MouseY"));
-        if(!x.Valid||!y.Valid)return;
-        int dx=MouseDelta(x.Value),dy=MouseDelta(y.Value)*(invert?-1:1);
-        if(dx!=0||dy!=0)mouse_event(1,dx,dy,0,UIntPtr.Zero);
+        var a=settings.GetAxis();var reading=input.Read(a);
+        bool enabled;double detent;lock(settings.Sync){enabled=settings.DetentEnabled;detent=settings.Detent;}
+        detentLabel.Text=(enabled?String.Format(CultureInfo.InvariantCulture,"Detent {0:0.0}% ",detent*100):"Telemetry detection ")+(a==null?"":(" | "+a.ControlName+": "+(reading.Valid?(reading.Value*100).ToString("0.0")+"%":"Waiting / offline")));
+        RefreshVerdicts();
     }
 }

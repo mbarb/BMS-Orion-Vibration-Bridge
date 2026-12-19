@@ -1,76 +1,51 @@
-# BMS Orion Vibration Bridge
+# BMS Orion Vibration Bridge — v0.6.1 beta
 
-An independent Windows utility for vibration feedback in Falcon BMS 4.38.2, with a HOTAS device manager and configurable input bindings.
+An independent Windows vibration utility for Falcon BMS 4.38.2 and compatible WINWING / WINCTRL Orion hardware. No simulator button bindings required.
 
-**Current version: v0.5 Beta.** The previous v0.4 Windows build succeeded; v0.5 needs its own build and hardware validation.
+## Quick start — first-time setup
 
-## Device support
+### 1. Configure your HOTAS
 
-The HOTAS & Bindings tab discovers available HID joystick, gamepad, multi-axis and flight-simulation controller collections via Windows Raw Input. Input detection does not use a fixed product-ID list. Generic input recognition does **not** imply vibration compatibility.
+1. Close SimApp Pro and any previous instance of the bridge, then install and launch the application.
+2. Open the **Devices** tab. Select your throttle and joystick from the two dropdowns. Select **None / disabled** if you only have one compatible vibration device.
+3. Click **Test vibration** for each selected device. Choose **Yes** only if you physically felt the vibration and it stopped.
+4. Click **Save & Start**. Your confirmed motor selections are saved locally. No Falcon BMS button bindings are required.
 
-Verified motor profiles (vendor ID 4098 hexadecimal):
+### 2. Calibrate afterburner (MIL / AB)
 
-| Device | USB product ID |
-| --- | --- |
-| Orion Throttle Base II + F-15EX left/right handles | BD64 |
-| Orion Joystick Base Metal 2 + F-16 grip | BEA8 |
+1. Start Falcon BMS and enter a running, unpaused 3D cockpit in a suitable simulator training flight. Keep the bridge open in the background.
+2. Open the **Vibration effects** tab and check that the status shows **LIVE** and engine telemetry is updating. If a physical AB detent was previously configured, choose **Use telemetry** in the Devices tab to use the following telemetry-based calibration.
+3. Move the throttle to maximum dry power (**MIL**), just before the afterburner detent. Wait until engine telemetry stabilizes, then click **Capture MIL**.
+4. Advance the throttle just past the detent until afterburner (**AB**) is engaged in the simulator. Wait for the engine telemetry to stabilize, then click **Capture AB**.
+5. Check that the application displays **AB calibrated**. If the readings are too similar or invalid, repeat the two captures at clearly different power settings.
+6. Click **Save profile** to retain the calibration and vibration intensity settings.
+7. Test the transition: at MIL, AB should be OFF; after engaging AB, it should be ON. Adjust the throttle and joystick effect sliders to your preference and save the profile again.
 
-Unknown devices are input-only. Output is restricted to the verified profiles and compatible report collections. If more than one identical verified motor is connected, explicitly select the intended device. Saved device interface paths are local to the PC and may change after reconnecting to a new USB port or updating firmware.
+The app learns the engine telemetry at dry power and afterburner; it does not change the simulator's throttle axis or the BMS detent settings. Keep the bridge running during flight. Stop the bridge before changing motor selections.
 
-## Features
+## Compatibility
 
-- Independent effect and master intensity controls for throttle and joystick.
-- Engine RPM, AB, ground roll, gear, touchdown, speed brake, buffet and high-G feedback.
-- Simulated gunfire, missile and bomb event feedback via BMS IntelliVibe.
-- Generic controller scanning, live binding detection, clear bindings and configuration save.
-- Mute/test hotkeys, individual motor test and optional input-driven feedback if IntelliVibe is unavailable.
-- Physical throttle detent calibration and optional hold-to-enable mouse movement.
-- Standalone WinForms GUI with a multi-resolution application/installer icon.
+Detection uses the connected WINWING / WINCTRL USB vendor ID (0x4098), reported product family name and HID capabilities (joystick collection and 14-byte output report). No hardcoded USB product IDs. The reported PID and revision are included only in the local identity check, so a change of device/firmware requires another test. A matching descriptor is a candidate, not proof of motor compatibility.
 
-## Installation
+- Orion throttle with F-15E / F-15EX handles, using the existing Orion throttle output profile.
+- Orion joystick with F-16 / F-16EX grip, using the existing Orion joystick output profile.
 
-1. Close SimAppPro and previous bridge instances.
-2. Install a Setup.exe from the Releases page after the corresponding build is validated (Windows 10/11 64-bit, .NET Framework 4.x).
-3. Start the bridge and Falcon BMS; enter a flight. The bridge must remain open.
-4. Save your profile after adjusting intensities and bindings. No simulator bindings or firmware are changed.
-5. If a motor continues to vibrate unexpectedly, unplug the corresponding USB device.
+Other families are listed without allowing output, including devices with no matching name or HID capabilities. A physical motor is required. Does not support all WINWING hardware, especially URSA MINOR and force-feedback bases, whose protocols are different. The previous hardware test covered only the original F-15EX throttle and F-16 joystick configuration; new variants require validation.
 
-## HOTAS & Bindings
+Test pulses are short and capped below maximum. Stop commands are sent before and after the test. If a motor continues to vibrate unexpectedly, unplug the corresponding USB device. No firmware or simulator settings are changed.
 
-1. Open **HOTAS & Bindings** and click **Scan devices**. Press **Identify device**, then a controller button to highlight its device.
-2. Optionally select your **Throttle input** and **Joystick input** roles. These restrict AB and mouse axis learning to the assigned controller, respectively.
-3. For motor outputs, stop the bridge first, select compatible motor(s) and start it again. Auto only opens an unambiguous supported motor interface.
-4. Click **Bind**, then press the desired control. Click **Learn axis**, then move the intended axis substantially. The current state appears in the Live column.
-5. Assign mute/test controls as wanted. If IntelliVibe is available it remains the source of weapon events; the optional input fallback generates estimates only when it is unavailable. Fallback is off by default.
-6. Click **Save bindings**. The app stores local assignments in HotasBindings.ini alongside Profile.ini. It does not import or modify BMS keybindings.
+## Effects and optional physical AB detent
 
-## Afterburner detent
+The telemetry and independent effect sliders are retained. The app uses shared memory and IntelliVibe, not simulated key presses. Button mappings and optional mouse emulation from v0.5 are removed for simpler vibration-only operation.
 
-1. In HOTAS & Bindings, learn the physical throttle axis by moving it.
-2. Move the throttle to the maximum dry-power stop (the physical AB detent).
-3. Click **Capture detent**. Choose **Forward = higher** if the live axis percentage rises toward maximum throttle; otherwise uncheck it.
-4. Save bindings and test crossing and returning to the detent in flight. A small dead zone above the stop prevents premature vibration.
-5. Detent mode estimates the commanded afterburner state from hardware position plus a minimum running-engine RPM gate. It is not proof of actual afterburner ignition. If a bound axis is disconnected, AB is inhibited.
-6. Select **Use telemetry** to return to v0.4 engine-based detection and the existing Capture MIL / Capture AB calibration.
+If the MIL / AB telemetry calibration above does not reliably distinguish afterburner, optionally use **Learn axis** in the Devices tab, move the main throttle axis, return to its max-dry physical detent, and **Capture detent**. Check **Forward = higher** according to the axis percentage. Save AB. Use telemetry returns to engine-based detection. Saved v0.5 AB calibration and the existing intensity profile are preserved where possible.
 
-## Optional mouse movement
+## Build and installation
 
-Learn Mouse X and Mouse Y using a self-centering ministick, bind a dedicated Mouse enable (hold) button, and tick the enable checkbox. The cursor moves only while the button is held. This feature is off by default and changes no BMS assignments. Clear the bindings or uncheck the option to disable it.
+The Windows GitHub Actions workflow compiles all three C# sources, embeds the provided multi-resolution icon, and creates a per-user Inno Setup installer. The native x64 test setup is an alternative: it bundles the exact same sources and icon and invokes the built-in .NET Framework C# compiler during installation. It is unsigned and has not been run on Windows in this build environment. The GitHub Actions/Inno installer is recommended for public distribution once validated.
 
-## Build
+Devices.ini and ABDetent.ini are local hardware settings; never distribute them. Profile.ini stores effect intensities. No cloud telemetry.
 
-The GitHub Actions workflow builds the WinForms application on Windows and packages it using Inno Setup 6. Run **Build Windows installer** in the Actions tab. Download the BMS-Orion-Vibration-Windows-v0.5 artifact after a successful run. The installer will be under dist/.
+## References
 
-The workflow embeds assets/orion.ico directly into the EXE and installer. Existing v0.4 installation profiles are preserved by the same per-user install location. App files, profiles, and telemetry remain local; no cloud telemetry is collected.
-
-## Protocol references and legal status
-
-- BMS 4.38.2 shared-memory and IntelliVibe headers were consulted but are not redistributed.
-- WINCTRL HID protocol references: [DCS-Linux_Winwing-bridge](https://github.com/W0lsZcZ4n/DCS-Linux_Winwing-bridge) (GPL-3.0) and [MSFS-Orion-Vibration-Bridge](https://github.com/Apch132/MSFS-Orion-Vibration-Bridge) (MIT).
-- A redistribution license has not yet been selected; commercial redistribution and third-party license obligations need review.
-
-This is an unofficial independent project, not affiliated with or endorsed by Benchmark Sims, WINCTRL, WINWING or Microprose.
-
-## Reporting problems
-
-Include BMS version, aircraft, hardware model, bridge version, whether SimAppPro is closed, and a description of the behavior. Redact personal paths and device serial numbers before sharing logs.
+The application is unofficial and not affiliated with Benchmark Sims or WINWING/WINCTRL. The original source references were [DCS-Linux_Winwing-bridge](https://github.com/W0lsZcZ4n/DCS-Linux_Winwing-bridge) and [MSFS-Orion-Vibration-Bridge](https://github.com/Apch132/MSFS-Orion-Vibration-Bridge). The [Linux HID driver](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-winwing.c) confirms Orion F-15E and F-15EX rumble-capable family differences. Official SimApp Pro manuals describe the compatible F-16 grip vibration option. No third-party source files or Falcon BMS headers are included. Review license obligations before commercial redistribution.

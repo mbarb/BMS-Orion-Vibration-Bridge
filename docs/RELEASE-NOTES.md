@@ -1,17 +1,10 @@
-# v0.5.0 beta
+# v0.6.1 beta
 
-- New HOTAS & Bindings tab.
-- Windows Raw Input detection for available HID flight/game controllers (no PID allowlist for input).
-- Learn physical buttons and axes, scan connected controllers, assign input roles, choose verified motor outputs, and see live input states.
-- Physical AB detent calibration with dead zone and configurable direction; requires a learned axis and live engine telemetry.
-- Mute and vibration test hotkeys; optional button-driven feedback only when IntelliVibe is unavailable, clearly labelled as an estimate.
-- Optional mouse movement using two learned axes and a held enable button.
-- Multi-resolution application and installer icon.
-- Existing intensity settings preserved; separate HotasBindings.ini stores local device assignments.
+- Fixed C# compiler error CS0136 in the device vibration test.
 
-Known limitations:
-- Unknown controllers are input-only until their motor protocol is independently verified. Existing two vibration output profiles remain the only validated protocols.
-- Saved local interface paths may change after moving a device or updating firmware. Rebind a disconnected or ambiguous controller.
-- Detent mode estimates commanded afterburner, not actual burner ignition. Set the direction correctly and verify the dry/wet transition.
-- The previous Windows build succeeded; this version requires its own Windows build and hardware testing.
-- Unsigned installer.
+- Replaced complex HOTAS & Bindings page with two motor selectors, independent Test vibration buttons, explicit physical confirmation and Save & Start.
+- No fixed USB PID rules; model-family and HID sanity checks, confirmed local hardware identity, no guessing unknown protocols.
+- Preserved BMS 4.38.2 telemetry and sliders and optional physical AB detent. Removed button-driven effect estimates and mouse emulation.
+- Retained application icon and previous intensity profile.
+- Native test EXE compiles the bundled application on the user's Windows PC. Standard GitHub Actions build remains available for a conventional precompiled installer.
+- Requires Windows compilation and physical verification before public release; unsupported families remain input-only.

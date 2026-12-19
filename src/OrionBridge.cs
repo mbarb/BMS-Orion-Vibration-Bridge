@@ -11,6 +11,10 @@ using System.Windows.Forms;
 using System.Globalization;
 using Microsoft.Win32.SafeHandles;
 
+[assembly: System.Reflection.AssemblyTitle("BMS Orion Vibration Bridge")]
+[assembly: System.Reflection.AssemblyVersion("0.6.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.6.1.0")]
+
 public static class OrionBmsBridge {
     [StructLayout(LayoutKind.Sequential)]
     struct IFACE {
@@ -33,19 +37,31 @@ public static class OrionBmsBridge {
         public ushort VendorID, ProductID, VersionNumber;
     }
     public sealed class Device {
-        public string Path;
-        public int Pid, ReportLength, UsagePage, Usage;
-        public string Description {
+        public string Path, Name;
+        public int Vendor, Pid, Revision, ReportLength, UsagePage, Usage;
+        // USB PID is NEVER a compatibility rule. It is recorded only as part of
+        // the identity confirmed on this PC, so changing hardware requires re-test.
+        public int Role {
             get {
-                if(Pid==0xBD64) return "Orion 2 F15EX throttle";
-                if(Pid==0xBEA8) return "Orion 2 F16 joystick";
-                return "Other WINCTRL HID (not tested)";
+                if(Vendor!=0x4098 || ReportLength!=14 || UsagePage!=1 || Usage!=4) return -1;
+                return ModelRole(Name);
             }
         }
-        public bool Supported { get { return (Pid==0xBD64 || Pid==0xBEA8) && ReportLength==14 && UsagePage==1 && Usage==4; } }
-        public override string ToString() {
-            return String.Format("{0} - PID {1:X4}, output {2} bytes, usage {3:X4}:{4:X4}",
-                Description, Pid, ReportLength, UsagePage, Usage);
+        public string Description { get {return String.IsNullOrEmpty(Name)?"Unidentified WINWING device":Name;} }
+        public bool Supported {get{return Role>=0;}}
+        public string Identity {get{return (Path??"").ToUpperInvariant()+"|"+(Name??"").ToUpperInvariant()+"|"+Vendor+"|"+Pid+"|"+Revision+"|"+ReportLength+"|"+UsagePage+"|"+Usage+"|"+Role;}}
+        public override string ToString(){return Description;}
+        public static int ModelRole(string name) {
+            if(String.IsNullOrWhiteSpace(name))return -1;
+            var normalized=new System.Text.StringBuilder();
+            foreach(char c in name.ToUpperInvariant())if(Char.IsLetterOrDigit(c))normalized.Append(c);
+            string n=normalized.ToString();
+            // The product families below use different vendor command addresses.
+            // Other grips / pedals / panels / URSA / FFB bases are not guessed.
+            if(!n.Contains("ORION")||n.Contains("FFB")||n.Contains("FORCEFEEDBACK"))return -1;
+            if(n.Contains("THROTTLE") && (n.Contains("15EXHANDLE")||n.Contains("15EHANDLE")||n.Contains("TGRIP15EX")||n.Contains("TGRIP15E")||n.Contains("F15EXGRIP")||n.Contains("F15EGRIP")))return 0;
+            if(n.Contains("JOYSTICK") && (n.Contains("JGRIPF16")||n.Contains("JGRIP16")||n.Contains("F16EXGRIP")||n.Contains("F16GRIP")))return 1;
+            return -1;
         }
     }
     [DllImport("hid.dll")] static extern void HidD_GetHidGuid(out Guid guid);
@@ -56,6 +72,27 @@ public static class OrionBmsBridge {
     [DllImport("hid.dll")] [return:MarshalAs(UnmanagedType.U1)]
     static extern bool HidD_FreePreparsedData(IntPtr p);
     [DllImport("hid.dll")] static extern int HidP_GetCaps(IntPtr p, out CAPS c);
+    [DllImport("hid.dll",CharSet=CharSet.Unicode,ExactSpelling=true)] [return:MarshalAs(UnmanagedType.U1)]
+    static extern bool HidD_GetProductString(SafeFileHandle h,System.Text.StringBuilder text,int bytes);
+    static Device Describe(SafeFileHandle h,string path) {
+        ATTR a=new ATTR();a.Size=Marshal.SizeOf(typeof(ATTR));
+        if(!HidD_GetAttributes(h,ref a)||a.VendorID!=0x4098)return null;
+        var d=new Device{Path=path,Vendor=a.VendorID,Pid=a.ProductID,Revision=a.VersionNumber};
+        var name=new System.Text.StringBuilder(256);
+        if(HidD_GetProductString(h,name,name.Capacity*2))d.Name=name.ToString();
+        IntPtr prep;
+        if(HidD_GetPreparsedData(h,out prep)){
+            try{CAPS cap;if(HidP_GetCaps(prep,out cap)==0x00110000){d.ReportLength=cap.OutputReportByteLength;d.UsagePage=cap.UsagePage;d.Usage=cap.Usage;}}
+            finally{HidD_FreePreparsedData(prep);}
+        }
+        return d;
+    }
+    static void CheckIdentity(SafeFileHandle h,Device expected) {
+        Device current=Describe(h,expected.Path);
+        if(current==null||!current.Supported||!String.Equals(current.Identity,expected.Identity,StringComparison.Ordinal))
+            throw new InvalidOperationException("Hardware identity or motor profile changed. Scan and test again; no report sent.");
+    }
+
 
     [DllImport("setupapi.dll", SetLastError=true, CharSet=CharSet.Unicode)]
     static extern IntPtr SetupDiGetClassDevs(ref Guid g, IntPtr e, IntPtr hwnd, uint flags);
@@ -98,20 +135,8 @@ public static class OrionBmsBridge {
                     if(String.IsNullOrEmpty(path) || path.IndexOf("vid_4098",StringComparison.OrdinalIgnoreCase)<0) continue;
                     using(SafeFileHandle h=CreateFile(path,0,3,IntPtr.Zero,3,0,IntPtr.Zero)) {
                         if(h.IsInvalid) continue;
-                        ATTR a=new ATTR(); a.Size=Marshal.SizeOf(typeof(ATTR));
-                        if(!HidD_GetAttributes(h,ref a) || a.VendorID!=0x4098) continue;
-                        Device d=new Device(); d.Path=path; d.Pid=a.ProductID;
-                        IntPtr prep;
-                        if(HidD_GetPreparsedData(h,out prep)) {
-                            try {
-                                CAPS cap;
-                                if(HidP_GetCaps(prep,out cap)==0x00110000) {
-                                    d.ReportLength=cap.OutputReportByteLength;
-                                    d.UsagePage=cap.UsagePage; d.Usage=cap.Usage;
-                                }
-                            } finally { HidD_FreePreparsedData(prep); }
-                        }
-                        devices.Add(d);
+                        Device d=Describe(h,path);
+                        if(d!=null)devices.Add(d);
                     }
                 } finally { Marshal.FreeHGlobal(detail); }
             }
@@ -122,7 +147,7 @@ public static class OrionBmsBridge {
         byte[] report=new byte[d.ReportLength];
         // Report ID 02; device-specific vibration command; zero means stop.
         report[0]=0x02; report[1]=0x01;
-        report[2]=(byte)(d.Pid==0xBD64 ? 0xBF : 0x00);
+        report[2]=(byte)(d.Role==0 ? 0xBF : 0x00);
         report[5]=0x03; report[6]=0x49; report[8]=level;
         uint n;
         if(!WriteFile(h,report,(uint)report.Length,out n,IntPtr.Zero))
@@ -133,13 +158,11 @@ public static class OrionBmsBridge {
         if(d==null || !d.Supported) throw new ArgumentException("Unsupported device/output.");
         using(SafeFileHandle h=CreateFile(d.Path,0x40000000,3,IntPtr.Zero,3,0,IntPtr.Zero)) {
             if(h.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
-            ATTR a=new ATTR(); a.Size=Marshal.SizeOf(typeof(ATTR));
-            if(!HidD_GetAttributes(h,ref a) || a.VendorID!=0x4098 || a.ProductID!=d.Pid)
-                throw new InvalidOperationException("Device identity changed; no report sent.");
+            CheckIdentity(h,d);
             // Prove the zero-output command works before energizing a motor.
             Motor(h,d,0);
             try {
-                for(int i=0;i<8;i++) { Motor(h,d,100); Thread.Sleep(65); }
+                for(int i=0;i<6;i++) { Motor(h,d,80); Thread.Sleep(65); }
             } finally {
                 Motor(h,d,0);
                 Thread.Sleep(40);
@@ -202,7 +225,7 @@ public static class OrionBmsBridge {
         public void Save(string path) {
             var lines=new List<string>();
             lock(Sync) {
-                lines.Add("# BMS Orion Vibration v0.5 - percent (0..100)");
+                lines.Add("# BMS Orion Vibration v0.6 - percent (0..100)");
                 lines.Add("Master="+Master); lines.Add("ThrottleGain="+ThrottleGain);
                 lines.Add("JoystickGain="+StickGain); lines.Add("AB_RPM="+AbRpm);
                 lines.Add("AB_Nozzle="+AbNozzle); lines.Add("AB_Fuel="+AbFuel);
@@ -246,9 +269,7 @@ public static class OrionBmsBridge {
             dev=d; handle=CreateFile(d.Path,0x40000000,3,IntPtr.Zero,3,0,IntPtr.Zero);
             try {
                 if(handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
-                ATTR a = new ATTR(); a.Size = Marshal.SizeOf(typeof(ATTR));
-                if(!HidD_GetAttributes(handle,ref a) || a.VendorID!=0x4098 || a.ProductID!=d.Pid)
-                    throw new InvalidOperationException("Device identity changed.");
+                CheckIdentity(handle,d);
                 Motor(handle,dev,0);
             } catch { handle.Dispose(); throw; }
         }
@@ -353,21 +374,15 @@ public static class OrionBmsBridge {
         for(int i=0;i<EffectCount;i++)n=Math.Max(n,Unit(factors[i])*profile.Levels[dev,i]*2.0);
         return (int)Math.Round(Math.Min(200,n*profile.Master/100.0*(dev==0?profile.ThrottleGain:profile.StickGain)/100.0));
     }
-    static Device ChooseMotor(Device[] devices,int product,string selection) {
-        if(selection=="NONE")return null;
+    public static Device ChooseMotor(Device[] devices,int role,string selection) {
+        if(String.IsNullOrEmpty(selection))return null;
         Device found=null;
         foreach(Device d in devices){
-            if(!d.Supported||d.Pid!=product)continue;
-            if(selection!="AUTO"&&!String.Equals(selection,d.Path,StringComparison.OrdinalIgnoreCase))continue;
-            if(found!=null)return null; // ambiguous identical devices require explicit selection
+            if(d.Role!=role||!String.Equals(selection,d.Identity,StringComparison.Ordinal))continue;
+            if(found!=null)return null;
             found=d;
         }
         return found;
-    }
-    static bool NewPress(HotasInput hotas,HotasSettings settings,string action,ref long previous){
-        var reading=hotas.Read(settings.Get(action));
-        if(!reading.Valid||reading.PressTicks<=previous)return false;
-        previous=reading.PressTicks;return true;
     }
     public static void Run(Profile profile,State state,bool monitor,string logPath,HotasInput hotas,HotasSettings controls) {
         Output throttle=null,stick=null; MemoryReader map=null;
@@ -380,8 +395,7 @@ public static class OrionBmsBridge {
         long lastGun=-10000,lastMissile=-10000,lastBomb=-10000,lastAB=-10000;
         bool baseline=false,wasFlying=false,wasGround=false,movingBefore=false,vibeBaseline=false,abLatched=false;
         double previousGear=0; int aaEvents=0,agEvents=0,bombEvents=0,gunRounds=0;
-        long mutePress=DateTime.UtcNow.Ticks,testPress=mutePress,missilePress=mutePress,bombPress=mutePress;
-        long fallbackMissile=-10000,fallbackBomb=-10000;
+        
         state.Running=true;state.Error="";state.Status="Connecting hardware...";state.Devices="Searching USB";
         state.Telemetry="";state.Events="";state.Sample=null;
         Interlocked.Exchange(ref state.TestUntil,0);
@@ -394,11 +408,11 @@ public static class OrionBmsBridge {
             if(!monitor) {
                 Device[] motors=Enumerate();string tSelection,jSelection;
                 lock(controls.Sync){tSelection=controls.Throttle;jSelection=controls.Stick;}
-                Device tDevice=ChooseMotor(motors,0xBD64,tSelection),jDevice=ChooseMotor(motors,0xBEA8,jSelection);
+                Device tDevice=ChooseMotor(motors,0,tSelection),jDevice=ChooseMotor(motors,1,jSelection);
                 if(tDevice!=null)throttle=new Output(tDevice);
                 if(jDevice!=null)stick=new Output(jDevice);
                 if(throttle==null && stick==null)
-                    throw new InvalidOperationException("No verified motor selected. Open HOTAS & Bindings, scan devices and select supported outputs (or start Monitor Only).");
+                    throw new InvalidOperationException("No tested motor saved or connected. Open Devices, choose, Test and save a motor, then Start.");
             }
             state.Devices=monitor?"Monitor only - no USB writes":
                 "Throttle: "+(throttle!=null?"Connected":"Not found")+"   |   Joystick: "+(stick!=null?"Connected":"Not found");
@@ -406,11 +420,6 @@ public static class OrionBmsBridge {
                 long now=watch.ElapsedMilliseconds;
                 Interlocked.Exchange(ref state.Heartbeat,DateTime.UtcNow.Ticks);
                 bool inputSuppressed=DateTime.UtcNow.Ticks<Interlocked.Read(ref state.InputSuppressUntil);
-                bool muteKey=NewPress(hotas,controls,"Mute",ref mutePress),testKey=NewPress(hotas,controls,"Test",ref testPress);
-                bool missileKey=NewPress(hotas,controls,"Missile",ref missilePress),bombKey=NewPress(hotas,controls,"Bomb",ref bombPress);
-                if(!inputSuppressed&&muteKey)state.Muted=!state.Muted;
-                if(!inputSuppressed&&testKey&&!monitor&&!state.Muted){state.TestTarget=2;Interlocked.Exchange(ref state.TestUntil,DateTime.UtcNow.AddMilliseconds(600).Ticks);}
-                bool fallback;lock(controls.Sync)fallback=controls.InputFallback;
                 if(map==null && now-lastConnect>=1000) {
                     lastConnect=now;
                     try { map=new MemoryReader(); baseline=false; prevTime=-1; lastFresh=-10000; }
@@ -496,23 +505,13 @@ public static class OrionBmsBridge {
                             factors[8]=now-lastGun<=160 ? .85+.15*Math.Sin(now*.001*10*2*Math.PI):0;
                             factors[9]=MissileEnvelope(now-lastMissile);
                             factors[10]=Decay(now-lastBomb,480);
-                            if(!iv && fallback && !inputSuppressed) {
-                                // Explicit opt-in; button movement is not proof of weapon release.
-                                var gun=hotas.Read(controls.Get("Gun"));
-                                var speed=hotas.Read(controls.Get("SpeedBrake"));
-                                if(gun.Valid&&gun.Pressed)factors[8]=.85+.15*Math.Sin(now*.001*10*2*Math.PI);
-                                if(missileKey)fallbackMissile=now;if(bombKey)fallbackBomb=now;
-                                factors[9]=MissileEnvelope(now-fallbackMissile);
-                                factors[10]=Decay(now-fallbackBomb,480);
-                                if(speed.Valid&&speed.Pressed&&!ground)factors[5]=Math.Max(factors[5],.4*Unit(kias/350)*Wave(now,11));
-                            }else{fallbackMissile=fallbackBomb=-10000;}
                             lock(profile.Sync){t=Intensity(factors,profile,0);j=Intensity(factors,profile,1);}
                             if(state.Muted||monitor){t=j=0;}
-                            status="LIVE - "+(ground?"GROUND":"AIR")+" | IntelliVibe "+(iv?"CONNECTED":fallback?"INPUT ESTIMATE":"NOT FOUND")+" | AB "+(ab?"ON":"OFF")+(axisConfigured?" (detent)":"");
+                            status="LIVE - "+(ground?"GROUND":"AIR")+" | IntelliVibe "+(iv?"CONNECTED":"NOT FOUND")+" | AB "+(ab?"ON":"OFF")+(axisConfigured?" (detent)":"");
                             state.Events=String.Format("Gun: {0} | Rounds: {1} | AA: {2} | AG: {3} | Bombs: {4}",
                                 factors[8]>0?"FIRING":"IDLE",gunRounds,aaEvents,agEvents,bombEvents);
                         } else {
-                            wasFlying=false;vibeBaseline=false;abLatched=false;fallbackMissile=fallbackBomb=-10000;
+                            wasFlying=false;vibeBaseline=false;abLatched=false;
                             status=!active?"BMS open - waiting for 3D cockpit":ivStopped?"BMS PAUSED / FROZEN - motors off (last values retained)":!plausible?"Invalid telemetry - inhibited":"No fresh flight data - motors off";
                         }
                         if(log!=null && active && plausible && now-lastLog>=500 && logRows<36000) {
@@ -566,9 +565,10 @@ public static class OrionBmsBridge {
         readonly State state=new State();
         readonly HotasInput hotas=new HotasInput();
         readonly HotasSettings controls=new HotasSettings();
-        readonly string filePath,logPath,bindingsPath;
+        readonly string filePath,logPath,bindingsPath,devicePath;
+        TabControl tabs;
+        TabPage hotasTab;
         HotasPanel hotasPanel;
-        System.Windows.Forms.Timer mouseTimer;
         EngineSample milSample;
         Label calibrationLabel;
         CheckBox rpmOnly,topmostToggle;
@@ -589,8 +589,9 @@ public static class OrionBmsBridge {
         public MainWindow(string settingsPath,bool monitorOnly) {
             filePath=settingsPath;monitor=monitorOnly;
             logPath=Path.Combine(Path.GetDirectoryName(filePath),"AB-Telemetry.csv");
-            bindingsPath=Path.Combine(Path.GetDirectoryName(filePath),"HotasBindings.ini");
-            Text="BMS Orion Vibration Bridge v0.5";
+            bindingsPath=Path.Combine(Path.GetDirectoryName(filePath),"ABDetent.ini");
+            devicePath=Path.Combine(Path.GetDirectoryName(filePath),"Devices.ini");
+            Text="BMS Orion Vibration Bridge v0.6.1";
             try{Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);}catch{}
             BackColor=bg;ForeColor=fg;
             Font=new Font("Segoe UI",10f);
@@ -598,7 +599,7 @@ public static class OrionBmsBridge {
             ClientSize=new Size(990,850);
             MinimumSize=new Size(820,680);
             AutoScroll=false;
-            profile.Load(filePath);controls.Load(bindingsPath);
+            profile.Load(filePath);controls.Load(File.Exists(bindingsPath)?bindingsPath:Path.Combine(Path.GetDirectoryName(filePath),"HotasBindings.ini"));controls.LoadDevices(devicePath);
             BuildUi(); LoadControls();
             uiTimer=new System.Windows.Forms.Timer();uiTimer.Interval=120;
             uiTimer.Tick+=delegate{
@@ -608,12 +609,11 @@ public static class OrionBmsBridge {
                     hotasPanel.Tick();
                 }
             };uiTimer.Start();
-            mouseTimer=new System.Windows.Forms.Timer();mouseTimer.Interval=25;
-            mouseTimer.Tick+=delegate{if(hotasPanel!=null)hotasPanel.TickMouse();};mouseTimer.Start();
             Activated+=delegate{RefreshState();Invalidate(true);};
             Resize+=delegate{if(WindowState!=FormWindowState.Minimized)RefreshState();};
             Shown+=delegate{
-                hotas.Register(Handle);hotas.Scan();hotasPanel.ReloadDevices();StartWorker();
+                hotas.Register(Handle);hotas.Scan();hotasPanel.ReloadDevices();
+                if(monitor||hotasPanel.HasSavedMotor())StartWorker();else {tabs.SelectedTab=hotasTab;state.Status="Select and test your motors in Devices";}
             };
             FormClosing+=OnClosing;
         }
@@ -627,7 +627,7 @@ public static class OrionBmsBridge {
             base.WndProc(ref m);
         }
         void SaveAll(){
-            try {profile.Save(filePath);controls.Save(bindingsPath);MessageBox.Show(this,"Profile and HOTAS bindings saved.","Orion bridge",MessageBoxButtons.OK,MessageBoxIcon.Information);}
+            try {profile.Save(filePath);controls.Save(bindingsPath);MessageBox.Show(this,"Profile and optional AB calibration saved.","Orion bridge",MessageBoxButtons.OK,MessageBoxIcon.Information);}
             catch(Exception ex){MessageBox.Show(this,ex.Message,"Save error");}
         }
         Label MakeLabel(string value,Color color, float size=10f, bool bold=false) {
@@ -658,12 +658,12 @@ public static class OrionBmsBridge {
             root.RowStyles.Add(new RowStyle(SizeType.Absolute,58));root.RowStyles.Add(new RowStyle(SizeType.Absolute,47));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute,68));root.RowStyles.Add(new RowStyle(SizeType.Absolute,420));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute,52));root.RowStyles.Add(new RowStyle(SizeType.Absolute,70));root.RowStyles.Add(new RowStyle(SizeType.Absolute,38));
-            var tabs=new TabControl{Dock=DockStyle.Fill};
+            tabs=new TabControl{Dock=DockStyle.Fill};
             var effectsTab=new TabPage("Vibration effects"){BackColor=bg,AutoScroll=true};
-            var hotasTab=new TabPage("HOTAS & Bindings"){BackColor=bg};
+            hotasTab=new TabPage("Devices"){BackColor=bg};
             tabs.TabPages.Add(effectsTab);tabs.TabPages.Add(hotasTab);
             Controls.Add(tabs);effectsTab.Controls.Add(root);
-            hotasPanel=new HotasPanel(hotas,controls,state,delegate{return worker!=null&&worker.IsAlive;},SaveAll,monitor);
+            hotasPanel=new HotasPanel(hotas,controls,state,delegate{return worker!=null&&worker.IsAlive;},devicePath,bindingsPath,delegate{StartWorker();tabs.SelectedIndex=0;},monitor);
             hotasTab.Controls.Add(hotasPanel);
             root.Controls.Add(MakeLabel("ORION 2   /   BMS VIBRATION",fg,19,true),0,0);
             deviceLabel=MakeLabel("Connecting devices...",secondary,10,true);root.Controls.Add(deviceLabel,0,1);
@@ -758,6 +758,8 @@ public static class OrionBmsBridge {
         }
         void StartWorker() {
             if(worker!=null&&worker.IsAlive)return;
+            if(hotasPanel!=null&&hotasPanel.TestBusy)return;
+            if(!monitor && hotasPanel!=null&&!hotasPanel.HasSavedMotor()){tabs.SelectedTab=hotasTab;state.Status="Select and test at least one motor, then save";return;}
             state.Stop=false;state.Muted=false;state.Error="";state.Status="Starting...";
             worker=new Thread(delegate(){Run(profile,state,monitor,logPath,hotas,controls);});
             worker.IsBackground=true;worker.Start();RefreshState();
@@ -815,12 +817,13 @@ public static class OrionBmsBridge {
         }
         void OnClosing(object sender,FormClosingEventArgs e) {
             state.Stop=true;
+            if(hotasPanel!=null&&hotasPanel.TestBusy){e.Cancel=true;MessageBox.Show(this,"Wait for the motor test to finish. If vibration continues, disconnect the affected USB device.","Orion bridge");return;}
             if(worker!=null&&worker.IsAlive&&!worker.Join(2500)) {
                 e.Cancel=true;
                 MessageBox.Show(this,"Waiting for USB output to stop. If a motor continues, unplug its USB cable and then close the window.","Orion bridge");
                 return;
             }
-            uiTimer.Stop();mouseTimer.Stop();hotas.Dispose();
+            uiTimer.Stop();hotas.Dispose();
         }
     }
     [STAThread]
