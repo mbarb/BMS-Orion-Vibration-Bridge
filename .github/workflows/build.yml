@@ -21,9 +21,11 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force bin | Out-Null
           $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-          $source = (Resolve-Path 'src\OrionBridge.cs').Path
+          $sources = @(Get-ChildItem -LiteralPath 'src' -Filter '*.cs' -File | ForEach-Object { $_.FullName })
+          if ($sources.Count -lt 3) { throw 'Upload all v0.5 C# source files before building.' }
+          $icon = (Resolve-Path 'assets\orion.ico').Path
           $output = Join-Path $PWD.Path 'bin\BMS-Orion-Vibration.exe'
-          & $csc /nologo /target:winexe /platform:anycpu /optimize+ /reference:System.dll /reference:System.Core.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$output" "$source"
+          & $csc /nologo /target:winexe /platform:anycpu /optimize+ "/win32icon:$icon" /reference:System.dll /reference:System.Core.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$output" @sources
           if ($LASTEXITCODE -ne 0) { throw 'Application compilation failed.' }
 
       - name: Build installer
@@ -40,7 +42,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: BMS-Orion-Vibration-Windows
+          name: BMS-Orion-Vibration-Windows-v0.5
           path: |
             bin/BMS-Orion-Vibration.exe
             dist/*.exe
