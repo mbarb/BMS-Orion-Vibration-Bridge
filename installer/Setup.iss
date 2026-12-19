@@ -1,5 +1,5 @@
 #define MyAppName "BMS Orion Vibration Bridge"
-#define MyAppVersion "0.4.0"
+#define MyAppVersion "0.5.0"
 #define MyAppExeName "BMS-Orion-Vibration.exe"
 
 [Setup]
@@ -19,6 +19,7 @@ WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
 UninstallDisplayIcon={app}\{#MyAppExeName}
+SetupIconFile=..\assets\orion.ico
 
 [Files]
 Source: "..\bin\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
