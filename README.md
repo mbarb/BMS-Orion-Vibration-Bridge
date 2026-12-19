@@ -11,6 +11,9 @@ An independent Windows vibration utility for Falcon BMS 4.38.2 and compatible WI
 3. Click **Test vibration** for each selected device. Choose **Yes** only if you physically felt the vibration and it stopped.
 4. Click **Save & Start**. Your confirmed motor selections are saved locally. No Falcon BMS button bindings are required.
 
+<img width="990" height="781" alt="image" src="https://github.com/user-attachments/assets/c9846800-3fec-41cc-9652-aa430f141879" />
+
+
 ### 2. Calibrate afterburner (MIL / AB)
 
 1. Start Falcon BMS and enter a running, unpaused 3D cockpit in a suitable simulator training flight. Keep the bridge open in the background.
