@@ -26,6 +26,9 @@ An independent Windows vibration utility for Falcon BMS 4.38.2 and compatible WI
 
 The app learns the engine telemetry at dry power and afterburner; it does not change the simulator's throttle axis or the BMS detent settings. Keep the bridge running during flight. Stop the bridge before changing motor selections.
 
+<img width="991" height="883" alt="image" src="https://github.com/user-attachments/assets/04b74049-f0cf-47da-b0a6-610c808d826d" />
+
+
 ## Compatibility
 
 Detection uses the connected WINWING / WINCTRL USB vendor ID (0x4098), reported product family name and HID capabilities (joystick collection and 14-byte output report). No hardcoded USB product IDs. The reported PID and revision are included only in the local identity check, so a change of device/firmware requires another test. A matching descriptor is a candidate, not proof of motor compatibility.
