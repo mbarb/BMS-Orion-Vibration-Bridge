@@ -1,3 +1,13 @@
+# v0.6.3 Beta — ViperAce motor output update (experimental)
+
+- Addresses the reported issue: the ViperAce Metal 2 throttle was detected in v0.6.2, but the original Orion output did not cause vibration.
+- Introduces a separate 14-byte HID motor report for the ViperAce Metal 2 grip: report ID 0x02, component 0xB965, motor index 17 (0x11). The same address is used for zero-output stop.
+- Protocol parameters referenced from the experimental [EDUP-NHOE v0.18.1 ViperAce profile](https://github.com/Fenris159/EDUP-NHOE/commit/15b455a4d12851a1f987c28839a37c49c2e1b896); implemented independently in the existing bridge.
+- Retains the ViperAce 80/255 raw output cap, original timing, explicit physical vibration/stop confirmation, and unsupported-device checks. Invalidates only previous ViperAce approvals to require a new test.
+- Original F-15E/EX throttle and F-16/EX joystick reports, identities, telemetry, effects and settings are unchanged.
+- Upgrades the existing ViperAce test installation (not the regular bridge) and keeps its settings. Close SimApp Pro and the bridge, install, reselect the ViperAce throttle and click Test vibration. Choose Yes only if vibration is felt and stops.
+- Extended no-hardware self-test checks exact new and legacy pulse/stop reports and re-approval behavior. Windows compilation and physical verification of the new ViperAce profile remain pending. Pre-release only.
+
 # v0.6.2 Beta — private ViperAce compatibility test
 
 - Based on public v0.6.1 GitHub commit 5319d26e71b1f139a2fde26ed7a12796cca48b04.

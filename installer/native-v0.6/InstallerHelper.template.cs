@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 internal static class Installer {
     const string Product="BMS Orion Vibration Bridge ViperAce Test";
-    const string Version="0.6.2 beta";
+    const string Version="0.6.3 beta";
     const string ExeName="BMS-Orion-Vibration.exe";
     const string RegPath=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\BMSOrionVibrationViperAceTest";
     static string AppDir {get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),Product);}}

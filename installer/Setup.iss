@@ -1,5 +1,5 @@
 #define MyAppName "BMS Orion Vibration Bridge ViperAce Test"
-#define MyAppVersion "0.6.2"
+#define MyAppVersion "0.6.3"
 #define MyAppExeName "BMS-Orion-Vibration.exe"
 
 [Setup]

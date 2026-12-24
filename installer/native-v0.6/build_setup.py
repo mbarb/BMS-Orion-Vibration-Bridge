@@ -10,7 +10,7 @@ import base64, struct, subprocess, tempfile, shutil, sys
 HERE=Path(__file__).resolve().parent
 PROJECT=HERE.parent.parent
 ICON=PROJECT/'assets/orion.ico'
-OUT=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else PROJECT/'dist/BMS-Orion-Vibration-Setup-v0.6.2-beta.exe'
+OUT=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else PROJECT/'dist/BMS-Orion-Vibration-Setup-v0.6.3-beta.exe'
 def align(n,a):return (n+a-1)&~(a-1)
 def pack(fmt,*args):return struct.pack('<'+fmt,*args)
 def sh(*args,cwd=None):
@@ -26,7 +26,7 @@ def resources(rva):
         assert offset+length<=len(raw)
         images[i+1]={1033:raw[offset:offset+length]}
         group+=pack('BBBBHHIH',w,h,c,r,planes,bits,length,i+1)
-    manifest=b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><assemblyIdentity version="0.6.2.0" processorArchitecture="amd64" name="BMSOrionVibration.Setup" type="win32"/><trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo></assembly>'
+    manifest=b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><assemblyIdentity version="0.6.3.0" processorArchitecture="amd64" name="BMSOrionVibration.Setup" type="win32"/><trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo></assembly>'
     tree={3:images,14:{1:{1033:bytes(group)}},24:{1:{1033:manifest}}}
     buf=bytearray()
     leaves=[]

@@ -1,6 +1,6 @@
-# BMS Orion Vibration Bridge — v0.6.2 beta
+# BMS Orion Vibration Bridge — v0.6.3 beta
 
-**Private compatibility test, based on GitHub commit 5319d26e71b1f139a2fde26ed7a12796cca48b04 (v0.6.1). Do not publish before hardware validation.**
+**Experimental ViperAce pre-release. Device detection worked in v0.6.2; this build addresses its motor report. Physical vibration and stop must still be verified on the actual device.**
 
 An independent Windows vibration utility for Falcon BMS 4.38.2 and compatible WINWING / WINCTRL Orion hardware. No simulator button bindings required.
 
@@ -37,7 +37,7 @@ Detection uses the connected WINWING / WINCTRL USB vendor ID (0x4098), reported 
 
 - Orion throttle with F-15E / F-15EX handles, using the existing Orion throttle output profile.
 - Orion joystick with F-16 / F-16EX grip, using the existing Orion joystick output profile.
-- Experimental ViperAce Throttle Grip Metal 2 on Orion Throttle Base II: detected by the reported model and HID capabilities (observed PID BF65, not hardcoded). The existing Orion throttle command is an unverified hypothesis. Explicit opt-in and physical vibration/stop confirmation are required. The experimental grip is capped at the test level (80/255 raw; 40% of the v0.6.1 calibrated range). If the test fails, do not enable it; contact the developer for device-specific USB capture.
+- Experimental ViperAce Throttle Grip Metal 2 on Orion Throttle Base II: detected by the reported model and HID capabilities (observed PID BF65, not hardcoded). Uses a dedicated 14-byte motor profile for component 0xB965, motor index 17, based on the publicly documented experimental EDUP-NHOE v0.18.1 protocol parameters. The v0.6.2 Orion command did not produce vibration; this replacement has not yet been physically verified. Explicit opt-in and physical vibration/stop confirmation are required. Select the throttle again and repeat Test vibration after upgrading; any old ViperAce confirmation is invalidated. The experimental grip is capped at the test level (80/255 raw; 40% of the v0.6.1 calibrated range). If the test fails, do not enable it; contact the developer for device-specific USB capture.
 
 Other families are listed without allowing output, including devices with no matching name or HID capabilities. A physical motor is required. Does not support all WINWING hardware, especially URSA MINOR and force-feedback bases, whose protocols are different. The previous hardware test covered only the original F-15EX throttle and F-16 joystick configuration; new variants require validation.
 
@@ -47,16 +47,16 @@ Test pulses are short and capped below maximum. Stop commands are sent before an
 
 The telemetry and independent effect sliders are retained. The app uses shared memory and IntelliVibe, not simulated key presses. Button mappings and optional mouse emulation from v0.5 are removed for simpler vibration-only operation.
 
-If the MIL / AB telemetry calibration above does not reliably distinguish afterburner, optionally use **Learn axis** in the Devices tab, move the main throttle axis, return to its max-dry physical detent, and **Capture detent**. Check **Forward = higher** according to the axis percentage. Save AB. Use telemetry returns to engine-based detection. The test installation uses a fresh, separate profile and AB calibration; existing installations are not changed.
+If the MIL / AB telemetry calibration above does not reliably distinguish afterburner, optionally use **Learn axis** in the Devices tab, move the main throttle axis, return to its max-dry physical detent, and **Capture detent**. Check **Forward = higher** according to the axis percentage. Save AB. Use telemetry returns to engine-based detection. The ViperAce test installation keeps its separate profile and AB calibration across v0.6.2 to v0.6.3 upgrades; the regular bridge installation is not changed.
 
 ## Build and installation
 
 The Windows GitHub Actions workflow compiles all three C# sources, embeds the provided multi-resolution icon, and creates a per-user Inno Setup installer. The native x64 test setup is an alternative: it bundles the exact same sources and icon and invokes the built-in .NET Framework C# compiler during installation. It is unsigned and has not been run on Windows in this build environment. The GitHub Actions/Inno installer is recommended for public distribution once validated.
 
-This test build has its own installation folder, shortcuts, uninstall entry and settings; it does not overwrite your regular bridge. Close the regular bridge before starting this one. The native installer compiles and runs a no-hardware self-test before installing.
+This test build upgrades the v0.6.2 ViperAce test installation in place and retains its separate folder, shortcuts, uninstall entry and settings; it does not overwrite the regular bridge. Retest the ViperAce motor after upgrading. Close the regular bridge before starting this one. The native installer compiles and runs a no-hardware self-test before installing.
 
 Devices.ini and ABDetent.ini are local hardware settings; never distribute them. Profile.ini stores effect intensities. No cloud telemetry.
 
 ## References
 
-The application is unofficial and not affiliated with Benchmark Sims or WINWING/WINCTRL. The original source references were [DCS-Linux_Winwing-bridge](https://github.com/W0lsZcZ4n/DCS-Linux_Winwing-bridge) and [MSFS-Orion-Vibration-Bridge](https://github.com/Apch132/MSFS-Orion-Vibration-Bridge). The [Linux HID driver](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-winwing.c) confirms Orion F-15E and F-15EX rumble-capable family differences. Official SimApp Pro manuals describe the compatible F-16 grip vibration option. No third-party source files or Falcon BMS headers are included. Review license obligations before commercial redistribution.
+The application is unofficial and not affiliated with Benchmark Sims or WINWING/WINCTRL. The original source references were [DCS-Linux_Winwing-bridge](https://github.com/W0lsZcZ4n/DCS-Linux_Winwing-bridge) and [MSFS-Orion-Vibration-Bridge](https://github.com/Apch132/MSFS-Orion-Vibration-Bridge). The [Linux HID driver](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-winwing.c) confirms Orion F-15E and F-15EX rumble-capable family differences. For the ViperAce motor address and motor index, see [EDUP-NHOE v0.18.1 change (17 December 2026)](https://github.com/Fenris159/EDUP-NHOE/commit/15b455a4d12851a1f987c28839a37c49c2e1b896). Only the protocol parameters are referenced; no source files from that project are reused. The profile remains experimental and requires direct hardware validation. Official SimApp Pro manuals describe the compatible F-16 grip vibration option. No third-party source files or Falcon BMS headers are included. Review license obligations before commercial redistribution.
