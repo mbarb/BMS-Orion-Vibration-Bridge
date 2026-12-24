@@ -114,7 +114,7 @@ public sealed class HotasPanel : UserControl {
         try{
             detected.BeginUpdate();detected.Items.Clear();
             foreach(var d in motors){
-                var row=new ListViewItem(d.Description);row.SubItems.Add(d.Role==0?"Orion F-15 throttle candidate":d.Role==1?"Orion F-16 stick candidate":"Unsupported / input-only");
+                var row=new ListViewItem(d.Description);row.SubItems.Add(d.ExperimentalViperAce?"ViperAce Metal 2 - experimental":d.Role==0?"Orion F-15 throttle candidate":d.Role==1?"Orion F-16 stick candidate":"Unsupported / input-only");
                 row.ToolTipText=String.Format("PID {0:X4}; output {1} bytes; usage {2:X4}:{3:X4}",d.Pid,d.ReportLength,d.UsagePage,d.Usage);
                 detected.Items.Add(row);
             }
@@ -157,6 +157,9 @@ public sealed class HotasPanel : UserControl {
     void Test(int role){
         if(testing||busy()||monitor)return;
         var d=SelectedDevice(role);if(d==null)return;
+        if(d.ExperimentalViperAce&&MessageBox.Show(this,
+            "Experimental ViperAce Metal 2 motor test. The vendor protocol has not been verified.\n\nClose SimApp Pro first. This sends only the existing Orion throttle pulse at a limited level. If vibration does not stop, unplug the throttle USB cable.\n\nContinue with this one test?",
+            "ViperAce experimental test",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         CancelCapture();
         // An unsuccessful repeat test must not leave the old saved approval active.
         try{

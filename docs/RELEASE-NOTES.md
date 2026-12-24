@@ -1,3 +1,12 @@
+# v0.6.2 Beta — private ViperAce compatibility test
+
+- Based on public v0.6.1 GitHub commit 5319d26e71b1f139a2fde26ed7a12796cca48b04.
+- Adds only the ViperAce Throttle Grip Metal 2 on Orion Throttle Base II as an experimental candidate. Retains vendor and HID checks, no fixed PID rules; BF65 was reported by the tester.
+- The existing Orion throttle output profile is unverified on this grip. Explicit opt-in, brief vibration test and physical confirmation that vibration stopped are mandatory; no automatic activation on a new identity. Output capped at the test pulse level (80/255 raw).
+- Existing F-15E/EX throttle, F-16/EX joystick, telemetry and AB calibration behavior retained.
+- Uses separate per-user installation, settings, shortcuts and uninstall identifier. Existing regular bridge installation remains untouched. Both installations share a single-instance lock.
+- Adds no-hardware self-test for detection, report layout, identity and intensity limits. Native setup compiles and runs it on the target Windows PC before installing; Windows compilation and physical verification pending.
+
 # v0.6.1 beta
 
 - Fixed C# compiler error CS0136 in the device vibration test.

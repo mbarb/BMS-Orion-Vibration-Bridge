@@ -12,8 +12,8 @@ using System.Globalization;
 using Microsoft.Win32.SafeHandles;
 
 [assembly: System.Reflection.AssemblyTitle("BMS Orion Vibration Bridge")]
-[assembly: System.Reflection.AssemblyVersion("0.6.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.6.1.0")]
+[assembly: System.Reflection.AssemblyVersion("0.6.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.6.2.0")]
 
 public static class OrionBmsBridge {
     [StructLayout(LayoutKind.Sequential)]
@@ -51,14 +51,27 @@ public static class OrionBmsBridge {
         public bool Supported {get{return Role>=0;}}
         public string Identity {get{return (Path??"").ToUpperInvariant()+"|"+(Name??"").ToUpperInvariant()+"|"+Vendor+"|"+Pid+"|"+Revision+"|"+ReportLength+"|"+UsagePage+"|"+Usage+"|"+Role;}}
         public override string ToString(){return Description;}
-        public static int ModelRole(string name) {
-            if(String.IsNullOrWhiteSpace(name))return -1;
+        static string NormalizedName(string name) {
             var normalized=new System.Text.StringBuilder();
-            foreach(char c in name.ToUpperInvariant())if(Char.IsLetterOrDigit(c))normalized.Append(c);
-            string n=normalized.ToString();
+            foreach(char c in (name??"").ToUpperInvariant())if(Char.IsLetterOrDigit(c))normalized.Append(c);
+            return normalized.ToString();
+        }
+        // Only the reported ViperAce Metal 2 throttle family is a test candidate.
+        // PID BF65 is observed hardware identity, not a compatibility rule.
+        static bool ViperAceModel(string name) {
+            string n=NormalizedName(name);
+            return !n.Contains("FFB")&&!n.Contains("FORCEFEEDBACK")&&!n.Contains("URSA")&&
+                (n.Contains("ORIONTHROTTLEBASEII")||n.Contains("ORION2THROTTLEBASE")||n.Contains("ORIONTHROTTLEBASE2"))&&
+                n.Contains("VIPERACETHROTTLEGRIPMETAL2");
+        }
+        public bool ExperimentalViperAce {get{return Role==0&&ViperAceModel(Name);}}
+        public int MaximumLevel {get{return ExperimentalViperAce?80:200;}}
+        public static int ModelRole(string name) {
+            string n=NormalizedName(name);
             // The product families below use different vendor command addresses.
             // Other grips / pedals / panels / URSA / FFB bases are not guessed.
             if(!n.Contains("ORION")||n.Contains("FFB")||n.Contains("FORCEFEEDBACK"))return -1;
+            if(ViperAceModel(name))return 0;
             if(n.Contains("THROTTLE") && (n.Contains("15EXHANDLE")||n.Contains("15EHANDLE")||n.Contains("TGRIP15EX")||n.Contains("TGRIP15E")||n.Contains("F15EXGRIP")||n.Contains("F15EGRIP")))return 0;
             if(n.Contains("JOYSTICK") && (n.Contains("JGRIPF16")||n.Contains("JGRIP16")||n.Contains("F16EXGRIP")||n.Contains("F16GRIP")))return 1;
             return -1;
@@ -143,12 +156,18 @@ public static class OrionBmsBridge {
         } finally { SetupDiDestroyDeviceInfoList(set); }
         return devices.ToArray();
     }
-    static void Motor(SafeFileHandle h, Device d, byte level) {
+    static byte[] BuildMotorReport(Device d, byte level) {
+        if(d==null||!d.Supported||level>d.MaximumLevel)
+            throw new ArgumentException("Unsupported motor or output level.");
         byte[] report=new byte[d.ReportLength];
         // Report ID 02; device-specific vibration command; zero means stop.
         report[0]=0x02; report[1]=0x01;
         report[2]=(byte)(d.Role==0 ? 0xBF : 0x00);
         report[5]=0x03; report[6]=0x49; report[8]=level;
+        return report;
+    }
+    static void Motor(SafeFileHandle h, Device d, byte level) {
+        byte[] report=BuildMotorReport(d,level);
         uint n;
         if(!WriteFile(h,report,(uint)report.Length,out n,IntPtr.Zero))
             throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -273,8 +292,9 @@ public static class OrionBmsBridge {
                 Motor(handle,dev,0);
             } catch { handle.Dispose(); throw; }
         }
+        public int Limit(int n) {return Math.Max(0,Math.Min(dev.MaximumLevel,n));}
         public void Set(int n,long now) {
-            n=Math.Max(0,Math.Min(200,n)); // calibrated beta ceiling = 200/255
+            n=Limit(n); // experimental ViperAce never exceeds the test pulse level
             if(n!=previous || now-lastSent >= 250) {
                 Motor(handle,dev,(byte)n);
                 previous=n; lastSent=now;
@@ -536,8 +556,8 @@ public static class OrionBmsBridge {
                     status=target==0?"TEST THROTTLE - brief pulse":target==1?"TEST JOYSTICK - brief pulse":"TEST AB - manual vibration pulse";
                 }
                 if(state.Muted||monitor){t=j=0;}
-                if(throttle!=null)throttle.Set(t,now);
-                if(stick!=null)stick.Set(j,now);
+                if(throttle!=null){t=throttle.Limit(t);throttle.Set(t,now);}
+                if(stick!=null){j=stick.Limit(j);stick.Set(j,now);}
                 state.TOutput=throttle==null?0:(int)Math.Round(t/2.0);
                 state.SOutput=stick==null?0:(int)Math.Round(j/2.0);
                 if(now-lastStatus>=180) {
@@ -591,7 +611,7 @@ public static class OrionBmsBridge {
             logPath=Path.Combine(Path.GetDirectoryName(filePath),"AB-Telemetry.csv");
             bindingsPath=Path.Combine(Path.GetDirectoryName(filePath),"ABDetent.ini");
             devicePath=Path.Combine(Path.GetDirectoryName(filePath),"Devices.ini");
-            Text="BMS Orion Vibration Bridge v0.6.1";
+            Text="BMS Orion Vibration Bridge v0.6.2 Beta - ViperAce Test";
             try{Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);}catch{}
             BackColor=bg;ForeColor=fg;
             Font=new Font("Segoe UI",10f);
@@ -826,8 +846,41 @@ public static class OrionBmsBridge {
             uiTimer.Stop();hotas.Dispose();
         }
     }
+    static void AssertCheck(bool condition,string name) {
+        if(!condition)throw new InvalidOperationException("Self-test failed: "+name);
+    }
+    static void SelfTest() {
+        var v=new Device{Path="test-viper",Name="WINCTRL Orion Throttle Base II + ViperAce Throttle Grip Metal 2",Vendor=0x4098,Pid=0xBF65,Revision=1,ReportLength=14,UsagePage=1,Usage=4};
+        var t=new Device{Path="test-throttle",Name="WINCTRL Orion Throttle Base II + F15EX HANDLE L + F15EX HANDLE R",Vendor=0x4098,Pid=123,ReportLength=14,UsagePage=1,Usage=4};
+        var j=new Device{Path="test-joystick",Name="WINCTRL Orion Joystick Base Metal 2 + JGRIP-F16",Vendor=0x4098,Pid=456,ReportLength=14,UsagePage=1,Usage=4};
+        AssertCheck(v.Role==0&&v.ExperimentalViperAce&&v.MaximumLevel==80,"ViperAce candidate");
+        AssertCheck(t.Role==0&&j.Role==1&&!t.ExperimentalViperAce&&t.MaximumLevel==200&&j.MaximumLevel==200,"legacy roles");
+        AssertCheck(Device.ModelRole("WINCTRL Orion Throttle Base II + ViperAce Throttle Grip Metal")==-1,"older grip remains unsupported");
+        AssertCheck(Device.ModelRole("WINCTRL ViperAce ICP")==-1&&Device.ModelRole("WINCTRL CarrierAce PTO 2")==-1&&Device.ModelRole("WINCTRL Orion Combat Rudder Pedals Metal")==-1,"input-only devices");
+        AssertCheck(Device.ModelRole("WINCTRL Orion FFB Throttle Base II + ViperAce Throttle Grip Metal 2")==-1,"force feedback excluded");
+        string identity=v.Identity;
+        AssertCheck(ChooseMotor(new Device[]{v},0,"")==null,"unapproved output blocked");
+        AssertCheck(ChooseMotor(new Device[]{v},0,identity)==v,"explicit approved identity");
+        AssertCheck(ChooseMotor(new Device[]{v,v},0,identity)==null,"ambiguous identity");
+        v.Pid=0x1234;AssertCheck(v.Role==0&&ChooseMotor(new Device[]{v},0,identity)==null,"PID change requires test, not a compatibility rule");
+        v.Pid=0xBF65;v.ReportLength=13;AssertCheck(v.Role==-1,"incorrect report length");
+        v.ReportLength=14;v.Usage=5;AssertCheck(v.Role==-1,"incorrect HID usage");
+        v.Usage=4;v.UsagePage=2;AssertCheck(v.Role==-1,"incorrect HID usage page");
+        v.UsagePage=1;v.Vendor=0x1234;AssertCheck(v.Role==-1,"incorrect vendor");
+        v.Vendor=0x4098;
+        byte[] pulse=BuildMotorReport(v,80),stop=BuildMotorReport(v,0);
+        AssertCheck(pulse.Length==14&&pulse[0]==2&&pulse[1]==1&&pulse[2]==0xBF&&pulse[5]==3&&pulse[6]==0x49&&pulse[8]==80&&stop[8]==0,"candidate report and stop");
+        AssertCheck(BuildMotorReport(t,200)[2]==0xBF&&BuildMotorReport(j,200)[2]==0,"legacy report profiles");
+        bool rejected=false;try{BuildMotorReport(v,81);}catch(ArgumentException){rejected=true;}
+        AssertCheck(rejected,"experimental intensity ceiling");
+    }
     [STAThread]
     public static void Main(string[] args) {
+        if(args.Length==2&&args[0]=="--selftest"){
+            try{SelfTest();File.WriteAllText(args[1],"PASS: candidate detection, hardware identity, legacy reports and experimental output cap");Environment.ExitCode=0;}
+            catch(Exception ex){try{File.WriteAllText(args[1],ex.ToString());}catch{}Environment.ExitCode=1;}
+            return;
+        }
         bool first;
         using(Mutex mutex=new Mutex(true,@"Local\BMSOrionVibrationBridge",out first)) {
             if(!first){MessageBox.Show("The Orion vibration bridge is already running.","Orion bridge");return;}

@@ -1,9 +1,9 @@
-#define MyAppName "BMS Orion Vibration Bridge"
-#define MyAppVersion "0.6.1"
+#define MyAppName "BMS Orion Vibration Bridge ViperAce Test"
+#define MyAppVersion "0.6.2"
 #define MyAppExeName "BMS-Orion-Vibration.exe"
 
 [Setup]
-AppId={{8EC5075B-CA08-48BF-9914-23FB317D3608}
+AppId={{C67F269C-B985-42C0-9A27-0A78308FF9CF}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 DefaultDirName={localappdata}\{#MyAppName}

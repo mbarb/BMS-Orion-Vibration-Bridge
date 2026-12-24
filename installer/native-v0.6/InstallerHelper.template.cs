@@ -10,10 +10,10 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 internal static class Installer {
-    const string Product="BMS Orion Vibration Bridge";
-    const string Version="0.6.1 beta";
+    const string Product="BMS Orion Vibration Bridge ViperAce Test";
+    const string Version="0.6.2 beta";
     const string ExeName="BMS-Orion-Vibration.exe";
-    const string RegPath=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\BMSOrionVibration";
+    const string RegPath=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\BMSOrionVibrationViperAceTest";
     static string AppDir {get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),Product);}}
     static readonly string[] SourceNames = {"OrionBridge.cs","HotasInput.cs","HotasPanel.cs"};
     static readonly string[] EmbeddedSources = {"__ORIONBRIDGE_BASE64__","__HOTASINPUT_BASE64__","__HOTASPANEL_BASE64__"};
@@ -70,6 +70,13 @@ internal static class Installer {
         try{File.WriteAllText(log,"Compiler exit code: "+code+Environment.NewLine+logText.ToString());}catch{}
         try{Directory.Delete(work,true);}catch{}
         if(code!=0||!File.Exists(next))throw new Exception("The application could not be compiled. Your previous installation was not replaced.\n\nSend the diagnostic file:\n"+log);
+        string report=Path.Combine(dir,"Self-test.txt");
+        if(File.Exists(report))File.Delete(report);
+        using(var check=Process.Start(new ProcessStartInfo(next,"--selftest "+Q(report)){UseShellExecute=false,CreateNoWindow=true})){
+            if(!check.WaitForExit(30000)){try{check.Kill();}catch{}throw new Exception("Application self-test timed out. No installation was replaced.");}
+            if(check.ExitCode!=0||!File.Exists(report)||!File.ReadAllText(report).StartsWith("PASS:"))
+                throw new Exception("Application self-test failed. No installation was replaced. Send: "+report);
+        }
         if(File.Exists(old))File.Delete(old);
         if(File.Exists(exe)){
             try{File.Move(exe,old);}catch{throw new Exception("Close the existing Orion Vibration application, then run Setup again.");}
@@ -80,7 +87,7 @@ internal static class Installer {
         // Retain existing Profile.ini automatically.
         string uninstall=Path.Combine(dir,"Uninstall.exe");
         // Do not introduce another uninstall entry if upgrading an Inno installation.
-        string innoKey=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\{8EC5075B-CA08-48BF-9914-23FB317D3608}_is1";
+        string innoKey=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\{C67F269C-B985-42C0-9A27-0A78308FF9CF}_is1";
         bool inno=false;
         using(var k=Registry.CurrentUser.OpenSubKey(innoKey,true)){
             if(k!=null&&File.Exists(Path.Combine(dir,"unins000.exe"))){
