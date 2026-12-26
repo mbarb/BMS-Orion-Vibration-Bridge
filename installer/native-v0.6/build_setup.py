@@ -110,4 +110,6 @@ def build():
         OUT.parent.mkdir(parents=True,exist_ok=True)
         OUT.write_bytes(result)
         print(f'{OUT}: {len(result)} bytes; {len(sections)} PE sections')
-if __name__=='__main__':build()
+if __name__=='__main__':
+    # Kept for reference: it builds the separate ViperAce Test product from three sources.
+    sys.exit('Retired after v0.6.3. Use installer/Setup.iss, or run this script from the v0.6.3 tag.')

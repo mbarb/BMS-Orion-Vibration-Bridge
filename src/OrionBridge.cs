@@ -12,8 +12,8 @@ using System.Globalization;
 using Microsoft.Win32.SafeHandles;
 
 [assembly: System.Reflection.AssemblyTitle("BMS Orion Vibration Bridge")]
-[assembly: System.Reflection.AssemblyVersion("0.6.3.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.6.3.0")]
+[assembly: System.Reflection.AssemblyVersion("0.6.4.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.6.4.0")]
 
 public static class OrionBmsBridge {
     [StructLayout(LayoutKind.Sequential)]
@@ -622,7 +622,7 @@ public static class OrionBmsBridge {
             logPath=Path.Combine(Path.GetDirectoryName(filePath),"AB-Telemetry.csv");
             bindingsPath=Path.Combine(Path.GetDirectoryName(filePath),"ABDetent.ini");
             devicePath=Path.Combine(Path.GetDirectoryName(filePath),"Devices.ini");
-            Text="BMS Orion Vibration Bridge v0.6.3 Beta - ViperAce Motor Test";
+            Text="BMS Orion Vibration Bridge v"+typeof(OrionBmsBridge).Assembly.GetName().Version.ToString(3)+" Beta";
             try{Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);}catch{}
             BackColor=bg;ForeColor=fg;
             Font=new Font("Segoe UI",10f);
@@ -895,12 +895,19 @@ public static class OrionBmsBridge {
         AssertCheck(!Different(BuildMotorReport(t,0),expectedThrottle)&&!Different(BuildMotorReport(j,0),expectedJoystick),"legacy stop reports unchanged");
         bool rejected=false;try{BuildMotorReport(v,81);}catch(ArgumentException){rejected=true;}
         AssertCheck(rejected,"experimental intensity ceiling");
+        SettingsImport.SelfTest();
     }
     [STAThread]
     public static void Main(string[] args) {
         if(args.Length==2&&args[0]=="--selftest"){
-            try{SelfTest();File.WriteAllText(args[1],"PASS: ViperAce B965 motor 17 pulse/stop reports, approval invalidation, legacy reports and intensity ceiling");Environment.ExitCode=0;}
+            try{SelfTest();File.WriteAllText(args[1],"PASS: ViperAce B965 motor 17 pulse/stop reports, approval invalidation, legacy reports, intensity ceiling and settings import");Environment.ExitCode=0;}
             catch(Exception ex){try{File.WriteAllText(args[1],ex.ToString());}catch{}Environment.ExitCode=1;}
+            return;
+        }
+        // Used by Setup when it replaces the separate ViperAce Test application.
+        if(args.Length==1&&args[0]=="--import-settings"){
+            try{SettingsImport.Run(SettingsImport.DefaultSource(),AppDomain.CurrentDomain.BaseDirectory);Environment.ExitCode=0;}
+            catch(Exception){Environment.ExitCode=1;}
             return;
         }
         bool first;

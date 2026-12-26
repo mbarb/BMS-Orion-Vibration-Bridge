@@ -1,6 +1,6 @@
-# BMS Orion Vibration Bridge — v0.6.3 beta
+# BMS Orion Vibration Bridge — v0.6.4 beta
 
-**Experimental ViperAce pre-release. Device detection worked in v0.6.2; this build addresses its motor report. Physical vibration and stop must still be verified on the actual device.**
+One application for all supported devices. ViperAce support is still experimental: physical vibration and stop must be verified on the actual device.
 
 An independent Windows vibration utility for Falcon BMS 4.38.2 and compatible WINWING / WINCTRL Orion hardware. No simulator button bindings required.
 
@@ -47,13 +47,13 @@ Test pulses are short and capped below maximum. Stop commands are sent before an
 
 The telemetry and independent effect sliders are retained. The app uses shared memory and IntelliVibe, not simulated key presses. Button mappings and optional mouse emulation from v0.5 are removed for simpler vibration-only operation.
 
-If the MIL / AB telemetry calibration above does not reliably distinguish afterburner, optionally use **Learn axis** in the Devices tab, move the main throttle axis, return to its max-dry physical detent, and **Capture detent**. Check **Forward = higher** according to the axis percentage. Save AB. Use telemetry returns to engine-based detection. The ViperAce test installation keeps its separate profile and AB calibration across v0.6.2 to v0.6.3 upgrades; the regular bridge installation is not changed.
+If the MIL / AB telemetry calibration above does not reliably distinguish afterburner, optionally use **Learn axis** in the Devices tab, move the main throttle axis, return to its max-dry physical detent, and **Capture detent**. Check **Forward = higher** according to the axis percentage. Save AB. Use telemetry returns to engine-based detection.
 
 ## Build and installation
 
-The Windows GitHub Actions workflow compiles all three C# sources, embeds the provided multi-resolution icon, and creates a per-user Inno Setup installer. The native x64 test setup is an alternative: it bundles the exact same sources and icon and invokes the built-in .NET Framework C# compiler during installation. It is unsigned and has not been run on Windows in this build environment. The GitHub Actions/Inno installer is recommended for public distribution once validated.
+The Windows GitHub Actions workflow compiles the sources in `src`, runs the no-hardware self-test, creates a per-user Inno Setup installer and tests installing and upgrading with it. Pushing a version tag attaches that installer and its SHA-256 checksum to the release of that tag, or to a new draft release. The version number is set once, in `src/OrionBridge.cs`. The installer is unsigned.
 
-This test build upgrades the v0.6.2 ViperAce test installation in place and retains its separate folder, shortcuts, uninstall entry and settings; it does not overwrite the regular bridge. Retest the ViperAce motor after upgrading. Close the regular bridge before starting this one. The native installer compiles and runs a no-hardware self-test before installing.
+Setup upgrades an existing installation in place and keeps its settings. If the separate **ViperAce Test** application (v0.6.2 or v0.6.3) is installed, Setup imports its settings and removes it. When both applications have a settings file, the most recently saved one is used and the other is kept with the ending `.before-import`. The old settings folder is left as a backup. Close the bridge before running Setup.
 
 Devices.ini and ABDetent.ini are local hardware settings; never distribute them. Profile.ini stores effect intensities. No cloud telemetry.
 

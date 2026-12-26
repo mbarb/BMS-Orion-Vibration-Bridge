@@ -22,11 +22,25 @@ jobs:
           New-Item -ItemType Directory -Force bin | Out-Null
           $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
           $sources = @(Get-ChildItem -LiteralPath 'src' -Filter '*.cs' -File | ForEach-Object { $_.FullName })
-          if ($sources.Count -lt 3) { throw 'Upload all v0.6.1 C# source files before building.' }
           $icon = (Resolve-Path 'assets\orion.ico').Path
           $output = Join-Path $PWD.Path 'bin\BMS-Orion-Vibration.exe'
           & $csc /nologo /target:winexe /platform:anycpu /optimize+ "/win32icon:$icon" /reference:System.dll /reference:System.Core.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$output" @sources
           if ($LASTEXITCODE -ne 0) { throw 'Application compilation failed.' }
+
+      - name: Run self-test (no hardware)
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'self-test.txt'
+          $p = Start-Process 'bin\BMS-Orion-Vibration.exe' -ArgumentList '--selftest', "`"$report`"" -PassThru -Wait
+          Get-Content $report
+          if ($p.ExitCode -ne 0) { throw 'Self-test failed.' }
+
+      - name: Check that the tag matches the application version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = (Get-Item 'bin\BMS-Orion-Vibration.exe').VersionInfo.FileVersion -replace '\.0$', ''
+          if ($env:GITHUB_REF_NAME -notmatch "^v$([regex]::Escape($version))(-.+)?$") { throw "Tag $env:GITHUB_REF_NAME does not match application version $version." }
 
       - name: Build installer
         shell: pwsh
@@ -39,11 +53,45 @@ jobs:
           $script = (Resolve-Path 'installer\Setup.iss').Path
           & $iscc "$script"
           if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
+          $setup = Get-Item 'dist\*.exe'
+          "$((Get-FileHash $setup -Algorithm SHA256).Hash.ToLower())  $($setup.Name)" | Set-Content 'dist\SHA256SUMS.txt'
+
+      - name: Test installation and upgrade
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $old = Join-Path $env:RUNNER_TEMP 'old'
+          gh release download v0.6.1-beta --repo $env:GITHUB_REPOSITORY --pattern '*.exe' --dir $old
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the v0.6.1 setup.' }
+          ./installer/test-setup.ps1 -Setup (Get-Item 'dist\*.exe').FullName -OldSetup (Get-Item "$old\*.exe").FullName
 
       - uses: actions/upload-artifact@v4
         with:
-          name: BMS-Orion-Vibration-Windows-v0.6.1
+          name: BMS-Orion-Vibration-Windows
           path: |
             bin/BMS-Orion-Vibration.exe
-            dist/*.exe
+            dist/*
           if-no-files-found: error
+
+  # For a version tag, attach the tested installer to the release of that tag.
+  # Without one, a draft is created: nothing becomes public until it is published by hand.
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: BMS-Orion-Vibration-Windows
+      - run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --draft --prerelease --title "BMS Orion Vibration Bridge $TAG" --notes "See docs/RELEASE-NOTES.md"
+          fi
+          gh release upload "$TAG" dist/*
