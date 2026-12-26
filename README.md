@@ -1,5 +1,9 @@
 # BMS Orion Vibration Bridge — v0.6.4 beta
 
+[![Download for Windows](assets/download.svg)](https://github.com/mbarb/BMS-Orion-Vibration-Bridge/releases)
+
+Click the button, open **Assets** under the newest version and download the file that starts with `BMS-Orion-Vibration-Setup`.
+
 One application for all supported devices. ViperAce support is still experimental: physical vibration and stop must be verified on the actual device.
 
 An independent Windows vibration utility for Falcon BMS 4.38.2 and compatible WINWING / WINCTRL Orion hardware. No simulator button bindings required.
