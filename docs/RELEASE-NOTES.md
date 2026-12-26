@@ -1,3 +1,12 @@
+# v0.6.4 Beta — one application for everyone
+
+- Replaces the separate ViperAce Test application of v0.6.2 and v0.6.3. All devices use the regular BMS Orion Vibration Bridge again.
+- Upgrades v0.4 and v0.6.1 in place and keeps their settings.
+- Imports the profile, confirmed motors and AB calibration of the ViperAce Test application, then removes it. The most recently saved copy of each file is used, and its old folder is left as a backup.
+- The published installer now contains the finished application, instead of compiling it on your PC.
+- Every build runs the self-test and an install and upgrade test on Windows.
+- Vibration effects, motor commands and telemetry are unchanged. ViperAce vibration is still experimental and awaits confirmation on a real device.
+
 # v0.6.3 Beta — ViperAce motor output update (experimental)
 
 - Addresses the reported issue: the ViperAce Metal 2 throttle was detected in v0.6.2, but the original Orion output did not cause vibration.
